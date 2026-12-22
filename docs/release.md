@@ -107,3 +107,29 @@ gh attestation verify "oci://$image" --repo "$repository" --bundle-from-oci \
 
 Inspect `release.spdx.json` for the binary distribution and the SBOMs embedded
 in the image indexes. Deploy the verified digest set, not moving image tags.
+
+## Deploy a published release
+
+Verify the published images as above, then export the required environment. Set
+`RELEASE_VERSION` to the published release tag, or set the exact digest
+references from `release.json` in `BACKEND_IMAGE`, `FRONTEND_IMAGE`,
+`EDGE_IMAGE`, and `ASSISTANT_WORKER_IMAGE`.
+
+```sh
+export RELEASE_VERSION=v0.1.0
+export GO_UI_SERVICE_TOKEN=...
+export PUBLIC_LIMIT_HMAC_SECRET=...
+export ASSISTANT_WORKER_SERVICE_CREDENTIAL=...
+export TEMPORAL_POSTGRES_PASSWORD=...
+export PUBLIC_ORIGIN=https://example.com
+export ASSISTANT_BACKEND_URL=http://go:8081
+docker compose -f compose.release.yaml up -d
+```
+
+`compose.release.yaml` runs all stack services (`go`, `frontend`, `edge`,
+`assistant-worker`, `temporal-postgres`, `temporal-schema`, `temporal`, and
+`temporal-namespace`) from GHCR images with no local builds. Temporal and
+PostgreSQL use pinned third-party images. The `temporal-schema`,
+`temporal-namespace`, and `temporal` services mount configuration and
+bootstrap scripts from `deploy/ai/*`, so run the command from the repository
+checkout that contains those files.
