@@ -1,0 +1,23 @@
+{
+  "template": {
+    "source": "https://github.com/dynamiscode/dynamis-code-apps-template",
+    "version": "0.1.2",
+    "commit": "6153fcdb7dad95a8fc66fef96ae41e17c01d8911"
+  },
+  "generatedAt": "2026-12-22T17:22:48.800815Z",
+  "capabilities": [
+    "Core",
+    "Identity",
+    "Agent",
+    "Files",
+    "Clients",
+    "CustomerGrants",
+    "Catalog",
+    "GroupSessions",
+    "Transactions",
+    "Onboarding",
+    "Finance",
+    "Inventory",
+    "AI"
+  ]
+}

@@ -1,0 +1,958 @@
+import { cardClass } from '../../../../components/ui/card'
+import { ClientReceivableReminders } from '../../../../components/ClientReceivableReminders'
+import { CustomerGrantSection } from '../../../../components/CustomerGrantSection'
+import { CourtesyStatus } from '../../../../components/CourtesyStatus'
+import { ClientAttendanceHistory } from '../../../../components/ClientAttendanceHistory'
+import { ClientFollowUpsSection, FollowUpEventPanel } from '../../../../components/ClientFollowUps'
+
+import { alertVariants } from '../../../../components/ui/alert'
+import { badgeVariants } from '../../../../components/ui/badge'
+import { Combobox } from '../../../../components/ui/combobox'
+import { Select as ShadcnSelect } from '../../../../components/ui/select'
+import { Collapsible } from '../../../../components/ui/collapsible'
+import { Input as ShadcnInput } from '../../../../components/ui/input'
+import { DateInput } from '../../../../components/ui/date-input'
+import { NumberInput } from '../../../../components/ui/number-input'
+import { Textarea } from '../../../../components/ui/textarea'
+import { Button, buttonVariants } from '../../../../components/ui/button'
+import { Checkbox } from '../../../../components/ui/checkbox'
+import { ClientOnboardingChecklist } from '../../../../components/ClientOnboardingChecklist'
+
+import { Timeline, TimelineConnector, TimelineDescription, TimelineItem, TimelineMarker, TimelineTime, TimelineTitle } from '../../../../components/ui/timeline'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { createFileRoute, getRouteApi, redirect, useRouter } from '@tanstack/react-router'
+import {
+  addClientTimelineEntry,
+  archiveClient,
+  clearClientValue,
+  sendClientEmailVerification,
+  attestClientEmailVerification,
+  updateClientOnboarding,
+  loadClientDetail,
+  setClientValue,
+  unarchiveClient,
+  updateClientField,
+} from '../../../../server/client-detail'
+import type { ClientDetailOutcome } from '../../../../server/client-detail'
+import { loadClientBookings } from '../../../../server/client-bookings'
+import { loadReviewQueue } from '../../../../server/review-cases'
+
+import type { ClientDetailValue } from '../../../../server/private-ui-types'
+
+type Locale = 'en' | 'es'
+
+// Legacy client-detail strings, kept word for word in both locales.
+const LABELS: Record<Locale, Record<string, string>> = {
+  en: {
+    back: 'Back to clients', title: 'Clients', displayName: 'Display name', email: 'Email', phone: 'Phone', notes: 'Notes',
+    optional: '(optional)', edit: 'Edit', save: 'Save value', cancel: 'Cancel', saving: 'Saving…',
+    valueNone: 'Not set', readOnly: 'You can view clients you have access to.',
+    customFields: 'Custom fields', valuesNone: 'No custom fields are defined yet.',
+    clear: 'Clear value', increase: 'Increase', decrease: 'Decrease', chooseValue: 'Choose a value', yes: 'Yes', no: 'No',
+    possibleDuplicate: 'Possible duplicate client. Review existing clients before proceeding.',
+    archivedStatus: 'This client is archived. It is hidden from the default list.',
+    archive: 'Archive', unarchive: 'Unarchive', manageFields: 'Manage custom fields',
+    archiveConfirm: 'Archive this client? It will be hidden from the active list and can be restored.',
+    changed: 'This client changed. Review the current values and try again.',
+    nameRequired: 'The display name is required.', emailInvalid: 'The email address is invalid.',
+    valueRequired: 'Enter a value. To remove a value, use Clear.', valueInvalid: 'The value is invalid.',
+    valueOption: "Choose one of this field's options.", fieldArchived: 'This custom field is archived.',
+    invalid: 'The client values are invalid.', forbidden: 'You do not have permission to make this change.',
+    failure: 'Something went wrong. Try again.',
+    denied: 'Workspace not available', deniedBody: 'This workspace is not available with your current permissions.',
+    timeline: 'Timeline', timelineEmpty: 'No timeline entries yet.', timelineAdd: 'Add entry',
+    timelineText: 'Text', timelineType: 'Type', timelineChannel: 'Channel', timelineAuthor: 'Author',
+    timelineDeletedAuthor: 'Deleted user', timelineCorrects: 'Corrects entry', timelineNone: 'None',
+    timelineRequired: 'Text is required.', timelineLong: 'Text must be 2,000 characters or fewer.',
+    timelineTypeError: 'Choose a valid entry type.', timelineChannelError: 'Choose a valid channel.',
+    timelineCorrectionError: 'Choose an entry from this client.', timelineInvalid: 'The entry is invalid.',
+    previous: 'Previous page', next: 'Next page', reload: 'Reload',
+    engagements: 'Engagements', engagementsEmpty: 'No work yet.', stage: 'Stage',
+    nextAction: 'Next action', noNextAction: 'No next action set', due: 'Due', owner: 'Owner',
+    bookings: 'Upcoming bookings', bookingsAll: 'Client bookings', bookingsEmpty: 'No bookings found.',
+    viewBookings: 'View all bookings', upcoming: 'Upcoming', past: 'Past', backSummary: 'Back to client',
+    newEngagement: 'Create engagement', noOpenStage: 'The workspace has no open stage.',
+    setupStages: 'Set up stages', askAdmin: 'Ask a workspace administrator to set up an open stage.',
+  },
+  es: {
+    back: 'Volver a clientes', title: 'Clientes', displayName: 'Nombre para mostrar', email: 'Correo electrónico', phone: 'Teléfono', notes: 'Notas',
+    optional: '(opcional)', edit: 'Editar', save: 'Guardar valor', cancel: 'Cancelar', saving: 'Guardando…',
+    valueNone: 'Sin establecer', readOnly: 'Puedes ver los clientes a los que tienes acceso.',
+    customFields: 'Campos personalizados', valuesNone: 'Aún no hay campos personalizados definidos.',
+    clear: 'Borrar valor', increase: 'Aumentar', decrease: 'Reducir', chooseValue: 'Elige un valor', yes: 'Sí', no: 'No',
+    possibleDuplicate: 'Posible cliente duplicado. Revisa los clientes existentes antes de continuar.',
+    archivedStatus: 'Este cliente está archivado. No aparece en la lista predeterminada.',
+    archive: 'Archivar', unarchive: 'Desarchivar', manageFields: 'Administrar campos personalizados',
+    archiveConfirm: '¿Archivar este cliente? Se ocultará de la lista activa y podrá restaurarse.',
+    changed: 'Este cliente cambió. Revisa los valores actuales e inténtalo de nuevo.',
+    nameRequired: 'El nombre para mostrar es obligatorio.', emailInvalid: 'La dirección de correo electrónico no es válida.',
+    valueRequired: 'Escribe un valor. Para quitar un valor, usa Borrar.', valueInvalid: 'El valor no es válido.',
+    valueOption: 'Elija una de las opciones de este campo.', fieldArchived: 'Este campo personalizado está archivado.',
+    invalid: 'Los valores del cliente no son válidos.', forbidden: 'No tienes permiso para hacer este cambio.',
+    failure: 'Algo salió mal. Vuelve a intentarlo.',
+    denied: 'Espacio de trabajo no disponible', deniedBody: 'Este espacio de trabajo no está disponible con tus permisos actuales.',
+    timeline: 'Cronología', timelineEmpty: 'Aún no hay entradas en la cronología.', timelineAdd: 'Agregar entrada',
+    timelineText: 'Texto', timelineType: 'Tipo', timelineChannel: 'Canal', timelineAuthor: 'Autor',
+    timelineDeletedAuthor: 'Usuario eliminado', timelineCorrects: 'Corrige la entrada', timelineNone: 'Ninguna',
+    timelineRequired: 'El texto es obligatorio.', timelineLong: 'El texto debe tener 2.000 caracteres o menos.',
+    timelineTypeError: 'Elige un tipo de entrada válido.', timelineChannelError: 'Elige un canal válido.',
+    timelineCorrectionError: 'Elige una entrada de este cliente.', timelineInvalid: 'La entrada no es válida.',
+    previous: 'Página anterior', next: 'Página siguiente', reload: 'Recargar',
+    engagements: 'Gestiones', engagementsEmpty: 'Aún no hay trabajo.', stage: 'Etapa',
+    nextAction: 'Próxima acción', noNextAction: 'No se ha establecido una próxima acción', due: 'Fecha límite', owner: 'Responsable',
+    bookings: 'Próximas reservas', bookingsAll: 'Reservas del cliente', bookingsEmpty: 'No se encontraron reservas.',
+    viewBookings: 'Ver todas las reservas', upcoming: 'Próximas', past: 'Pasadas', backSummary: 'Volver al cliente',
+    newEngagement: 'Crear gestión', noOpenStage: 'El espacio de trabajo no tiene una etapa abierta.',
+    setupStages: 'Configurar etapas', askAdmin: 'Pide a un administrador del espacio de trabajo que agregue una etapa abierta.',
+  },
+}
+
+const TYPE_LABELS: Record<Locale, Record<string, string>> = {
+  en: { note: 'Note', call: 'Call', visit: 'Visit', document: 'Document', update: 'Update', change: 'Change', delay: 'Delay' },
+  es: { note: 'Nota', call: 'Llamada', visit: 'Visita', document: 'Documento', update: 'Actualización', change: 'Cambio', delay: 'Demora' },
+}
+const CHANNEL_LABELS: Record<Locale, Record<string, string>> = {
+  en: { '': 'None', phone: 'Phone', whatsapp: 'WhatsApp', email: 'Email', in_person: 'In person', other: 'Other' },
+  es: { '': 'Ninguno', phone: 'Teléfono', whatsapp: 'WhatsApp', email: 'Correo electrónico', in_person: 'En persona', other: 'Otro' },
+}
+const MESSAGE_STATUS_LABELS: Record<Locale, Record<string, string>> = {
+  en: { queued: 'Queued — not sent yet', dispatching: 'Dispatching — not confirmed', accepted: 'Provider accepted — not yet delivered', delivered: 'Delivered to mail server — does not confirm reading', failed: 'Failed', unknown: 'Outcome unknown', suppressed: 'Not sent — suppressed', canceled: 'Canceled — not sent', reconciliation: 'Needs reconciliation' },
+  es: { queued: 'En cola — aún no enviado', dispatching: 'Enviando — sin confirmar', accepted: 'Aceptado por el proveedor — aún no entregado', delivered: 'Entregado al servidor de correo — no confirma lectura', failed: 'Falló', unknown: 'Resultado desconocido', suppressed: 'No enviado — suprimido', canceled: 'Cancelado — no enviado', reconciliation: 'Requiere reconciliación' },
+}
+const MESSAGE_REASON_LABELS: Record<Locale, Record<string, string>> = {
+  en: { withdrawn: 'Permission was withdrawn before sending.', 'consent-withdrawn': 'Permission was withdrawn before sending.',   'consent-missing': 'No current permission or approved operational lawful basis.', 'email-unverified': 'The email address is not verified.', 'address-mismatch': 'The address changed before sending.', 'address-changed': 'The address changed before sending.', 'address-changed-after-grant': 'The address changed after permission was recorded.', 'client-archived': 'The client is archived.',   'authority-revoked': 'The sender no longer has authority to send.', 'operational-basis-missing': 'The workspace has no approved operational email lawful basis.',
+  'operational-basis-withdrawn': 'The workspace operational email approval was withdrawn.', 'operational-basis-changed': 'The approved operational email policy changed and must be approved again.',
+  'provider-unavailable': 'The workspace Resend configuration is unavailable.', 'provider-unsupported': 'The configured provider does not support idempotent dispatch.', 'provider-rejected': 'The provider rejected the message.', 'provider-outcome-unknown': 'The provider outcome is unknown. Retry is limited to 24 hours.', 'retry-window-expired': 'The outcome is ambiguous after 24 hours; manual reconciliation is required.', 'request-changed': 'The message content changed from the pending request; manual reconciliation is required.', 'template-unavailable': 'The approved template is unavailable.', 'withdrawal-link-unavailable': 'The withdrawal link could not be created.', 'attempts-exhausted': 'Attempts were exhausted.', 'lease-lost': 'Another worker claimed the job.', 'message-unavailable': 'The approved message is unavailable.', 'reconciled-not-sent': 'Staff confirmed with the provider that the message was not sent.' },
+  es: { withdrawn: 'El permiso se retiró antes del envío.', 'consent-withdrawn': 'El permiso se retiró antes del envío.',   'consent-missing': 'No hay permiso vigente ni base legal operativa aprobada.', 'email-unverified': 'La dirección de correo no está verificada.', 'address-mismatch': 'La dirección cambió antes del envío.', 'address-changed': 'La dirección cambió antes del envío.', 'address-changed-after-grant': 'La dirección cambió después de registrar el permiso.', 'client-archived': 'El cliente está archivado.',   'authority-revoked': 'El remitente ya no tiene autoridad para enviar.', 'operational-basis-missing': 'El espacio de trabajo no tiene una base legal operativa aprobada.',
+  'operational-basis-withdrawn': 'La aprobación de correo operativo del espacio de trabajo fue retirada.', 'operational-basis-changed': 'La política aprobada de correo operativo cambió y debe aprobarse de nuevo.',
+  'provider-unavailable': 'La configuración de Resend del espacio de trabajo no está disponible.', 'provider-unsupported': 'El proveedor configurado no admite envíos idempotentes.', 'provider-rejected': 'El proveedor rechazó el mensaje.', 'provider-outcome-unknown': 'El resultado del proveedor es desconocido. Solo se reintenta dentro de 24 horas.', 'retry-window-expired': 'El resultado es ambiguo después de 24 horas; requiere reconciliación manual.', 'request-changed': 'El contenido cambió respecto al envío pendiente; requiere reconciliación manual.', 'template-unavailable': 'La plantilla aprobada no está disponible.', 'withdrawal-link-unavailable': 'No se pudo crear el enlace de retirada.', 'attempts-exhausted': 'Se agotaron los intentos.', 'lease-lost': 'Otro proceso reclamó el trabajo.', 'message-unavailable': 'El mensaje aprobado no está disponible.', 'reconciled-not-sent': 'El personal confirmó con el proveedor que el mensaje no se envió.' },
+}
+
+const rootApi = getRouteApi('__root__')
+
+export const Route = createFileRoute('/workspaces/$workspaceId/clients/$clientId')({
+  validateSearch: (search: Record<string, unknown>) => ({
+    timeline_page: typeof search.timeline_page === 'string' && Number(search.timeline_page) > 0 ? Number(search.timeline_page) : 1,
+    list: typeof search.list === 'string' ? search.list : undefined,
+    bookings: search.bookings === 'all' ? 'all' : undefined,
+    period: search.period === 'past' ? 'past' as const : 'upcoming' as const,
+    booking_page: Number.isInteger(Number(search.booking_page)) && Number(search.booking_page) > 0 && Number(search.booking_page) <= 100000 ? Number(search.booking_page) : 1,
+    messages_page: Number.isInteger(Number(search.messages_page)) && Number(search.messages_page) > 0 && Number(search.messages_page) <= 1000000 ? Number(search.messages_page) : 1,
+  }),
+  loaderDeps: ({ search }) => ({ timelinePage: search.timeline_page, messagesPage: search.messages_page, bookings: search.bookings, period: search.period, bookingPage: search.booking_page }),
+  loader: ({ params, deps }) => {
+    const workspaceId = Number(params.workspaceId)
+    const returnTo = `/workspaces/${encodeURIComponent(params.workspaceId)}/clients/${encodeURIComponent(params.clientId)}`
+    if (!Number.isInteger(workspaceId) || workspaceId <= 0 || !params.clientId) {
+      return Promise.resolve({ status: 'denied' as const })
+    }
+    return loadClientDetail({
+      data: { workspaceId, clientId: params.clientId, timelinePage: deps.timelinePage, messagesPage: deps.messagesPage },
+    }).then(async (result) => {
+      if (result.status === 'signed-out') {
+        throw redirect({ href: `/login?return_to=${encodeURIComponent(returnTo)}` })
+      }
+      if (result.status === 'ok') {
+        const clientId = result.context.client.id
+        const bookings = await loadClientBookings({ data: {
+          workspaceId, clientId, period: deps.bookings ? deps.period : 'upcoming',
+          page: deps.bookings ? deps.bookingPage : 1, limit: deps.bookings ? 20 : 5,
+        } })
+        if (bookings.status === 'signed-out') throw redirect({ href: `/login?return_to=${encodeURIComponent(returnTo)}` })
+        const cases = await loadReviewQueue({ data: { workspaceId, status: 'open', assigneeId: '', clientId, page: 1 } })
+        return { ...result, bookings, cases, headTitle: result.context.client.displayName }
+
+      }
+      return result
+    })
+  },
+  head: ({ loaderData }) => ({
+    meta: [{ title: loaderData?.status === 'ok' ? loaderData.headTitle : 'Client' }],
+  }),
+  component: ClientDetailPage,
+})
+
+type Labels = Record<string, string>
+type NativeFormProps = { actionPath: string; csrf: string; locale: Locale; version: number }
+type ProblemLike = { code?: string; fields?: Record<string, string> } | null
+
+function problemText(labels: Labels, outcome: ClientDetailOutcome<unknown>, kind: 'field' | 'value' | 'timeline' | 'onboarding'): string {
+  const problem = outcome.problem as ProblemLike
+  const code = problem?.code
+  if (outcome.status === 412 || code === 'client-changed') return labels.changed
+  if (outcome.status === 403 || code === 'client-detail-denied') return labels.forbidden
+  if (code === 'client-field-archived') return labels.fieldArchived
+  const fields = problem?.fields ?? {}
+  if (kind === 'timeline') {
+    if (fields.text?.includes('2000') || fields.text?.includes('2,000') || fields.text?.includes('2.000')) return labels.timelineLong
+    if (fields.text) return labels.timelineRequired
+    if (fields.type) return labels.timelineTypeError
+    if (fields.channel) return labels.timelineChannelError
+    if (fields.correctsId) return labels.timelineCorrectionError
+    return labels.timelineInvalid
+  }
+  if (fields.displayName) return labels.nameRequired
+  if (fields.email) return labels.emailInvalid
+  if (fields.value?.includes('options') || fields.value?.includes('opciones')) return labels.valueOption
+  if (fields.value) return kind === 'value' ? labels.valueRequired : labels.valueInvalid
+  return labels.invalid
+}
+
+function ClientDetailPage() {
+  const data = Route.useLoaderData()
+  const params = Route.useParams()
+  const search = Route.useSearch()
+  const rootData = rootApi.useLoaderData()
+  const locale: Locale = rootData?.shell?.user.locale === 'es' ? 'es' : 'en'
+  const labels = LABELS[locale]
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const errorRef = useRef<HTMLDivElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => { if (error) errorRef.current?.focus() }, [error])
+  useEffect(() => { if (confirmArchive) confirmRef.current?.focus() }, [confirmArchive])
+
+  if (data.status === 'denied') {
+    return (
+      <main role="alert">
+        <h1 className="text-2xl font-bold">{labels.denied}</h1>
+        <p className="mt-2">{labels.deniedBody}</p>
+      </main>
+    )
+  }
+
+  const financeEnabled = rootData?.shell?.workspaces.some((workspace) => String(workspace.id) === params.workspaceId && workspace.features?.includes('finance') && workspace.permissions?.includes('finance_accounts:read')) ?? false
+  const context = data.status === 'ok' ? data.context : null
+  const cases = data.status === 'ok' ? data.cases : null
+
+  if (!context) return null
+  const workspaceId = context.workspaceId
+  const clientId = context.client.id || params.clientId
+  const csrf = data.status === 'ok' ? (data.csrf ?? '') : ''
+  const version = context.client.version
+  const base = `/workspaces/${encodeURIComponent(params.workspaceId)}`
+  const native: NativeFormProps = { actionPath: `${base}/clients/${encodeURIComponent(clientId)}${search.list ? `?${new URLSearchParams({ list: search.list })}` : ''}`, csrf, locale, version }
+  const refresh = () => router.invalidate()
+
+  async function run<T>(action: () => Promise<ClientDetailOutcome<T>>, kind: 'field' | 'value' | 'timeline' | 'onboarding'): Promise<boolean> {
+    setBusy(true)
+    setError(null)
+    try {
+      const outcome = await action()
+      if (outcome.status >= 200 && outcome.status < 300) {
+        await refresh()
+        return true
+      }
+      setError(problemText(labels, outcome, kind))
+      return false
+    } catch {
+      setError(labels.failure)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const archived = Boolean(context.client.archivedAt)
+  const bookingResult = data.status === 'ok' ? data.bookings : null
+  const bookingParams = (extra: Record<string, string>) => new URLSearchParams({
+    ...(search.list ? { list: search.list } : {}), ...extra,
+  }).toString()
+  const clientURL = `${base}/clients/${encodeURIComponent(clientId)}`
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p><a href={`${base}/clients${search.list ? `?${search.list}` : ''}`} className="underline underline-offset-4">{labels.back}</a></p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="min-w-0 break-words text-2xl font-bold">{context.client.displayName}</h1>
+        <div className="flex flex-wrap gap-2">
+          {context.canManageFields ? (
+            <a href={`${base}/settings/client-fields`} className={buttonVariants({ variant: 'outline', className: 'min-h-11' })}>{labels.manageFields}</a>
+          ) : null}
+          {!archived && context.canArchive ? (
+            <button type="button" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={busy} onClick={() => setConfirmArchive(true)}>
+              {labels.archive}
+            </button>
+          ) : null}
+          {archived && context.canRestore ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                void run(() => unarchiveClient({ data: { workspaceId, clientId, csrf } }), 'field')
+              }}
+            >
+              <button
+                type="submit" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={busy}
+              >
+                {labels.unarchive}
+              </button>
+            </form>
+          ) : null}
+        </div>
+      </div>
+
+      {error ? (
+        <div ref={errorRef} tabIndex={-1} role="alert" className={alertVariants({ variant: 'destructive', className: 'outline-none' })}>
+          <span>{error}</span>
+          {error === labels.changed ? (
+            <button type="button" className={buttonVariants({ variant: 'default', size: 'sm' })} onClick={() => window.location.reload()}>{labels.reload}</button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {confirmArchive ? (
+        <section role="alertdialog" aria-labelledby="archive-confirm-title" className={`${cardClass} p-6`}>
+          <h2 id="archive-confirm-title" className="font-semibold">{labels.archiveConfirm}</h2>
+          <p className="mt-1 break-words">{context.client.displayName}</p>
+          <form
+            className="mt-3 flex flex-wrap gap-2"
+            onSubmit={async (event) => {
+              event.preventDefault()
+              if (await run(() => archiveClient({ data: { workspaceId, clientId, csrf } }), 'field')) setConfirmArchive(false)
+            }}
+          >
+            <input type="hidden" name="operation" value="archive" />
+            <label className="flex w-full min-h-11 items-center gap-2">
+              <Checkbox name="confirm" value="yes" required />
+              {labels.archiveConfirm}
+            </label>
+            <button
+              ref={confirmRef} type="submit" className={buttonVariants({ variant: 'default', className: 'min-h-11' })} disabled={busy}
+            >
+              {labels.archive}
+            </button>
+            <button type="button" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={busy} onClick={() => setConfirmArchive(false)}>
+              {labels.cancel}
+            </button>
+          </form>
+        </section>
+      ) : null}
+
+      {context.client.possibleDuplicate ? (
+        <div role="status" className={alertVariants({ variant: 'warning' })}><span>{labels.possibleDuplicate}</span></div>
+      ) : null}
+      {archived ? (
+        <p role="status" className="status-line">{labels.archivedStatus}</p>
+      ) : null}
+      {!context.canUpdate ? <p className="status-line">{labels.readOnly}</p> : null}
+
+      <CustomerGrantSection grant={data.customerGrant} workspaceId={workspaceId} clientId={clientId} csrf={csrf} locale={locale} />
+      {data.courtesy ? <CourtesyStatus courtesy={data.courtesy} workspace={params.workspaceId} locale={locale} /> : null}
+      {data.courtesyUnavailable ? <p role="status">{locale === 'es' ? 'No se pudo cargar la sesión de cortesía.' : 'Complimentary session status is unavailable.'}</p> : null}
+      <ClientAttendanceHistory history={data.attendanceHistory} unavailable={data.attendanceHistoryUnavailable} locale={locale} />
+      {data.status === 'ok' ? <ClientFollowUpsSection workspaceId={Number(params.workspaceId)} clientId={clientId} csrf={csrf} locale={locale} context={data.followUp} unavailable={data.followUpUnavailable} /> : null}
+      {data.status === 'ok' && data.preferencesUnavailable ? <p role="status">{locale === 'es' ? 'No se pudieron cargar las preferencias de comunicación.' : 'Communication preferences are unavailable.'}</p> : null}
+      {data.status === 'ok' && data.preferences ? (
+        <section aria-labelledby="communication-preferences-heading" className="flex flex-col gap-3 rounded-lg border border-border bg-card p-6">
+          <h2 id="communication-preferences-heading" className="text-xl font-semibold">{locale === 'es' ? 'Preferencias de comunicación' : 'Communication preferences'}</h2>
+          <p>{locale === 'es' ? 'Registro del personal; no verifica la dirección de correo.' : 'Staff attestation; this does not verify the email address.'}</p>
+          {(['operational', 'promotional'] as const).map((purpose) => {
+            const item = data.preferences?.current[purpose]
+            const title = purpose === 'operational' ? (locale === 'es' ? 'Correo operativo' : 'Operational email') : (locale === 'es' ? 'Correo promocional' : 'Promotional email')
+            const state = !item ? (locale === 'es' ? 'Sin registrar' : 'Not recorded') : item.decision === 'granted' ? (locale === 'es' ? 'Permiso registrado' : 'Permission recorded') : (locale === 'es' ? 'Retirado' : 'Withdrawn')
+            const path = `${native.actionPath}/communication-preferences`
+            return <div key={purpose} className="border-t pt-3"><h3 className="font-semibold">{title}</h3><p>{state}{item ? ` — ${item.createdAt} — ${item.source}${item.actorId ? ` — ${locale === 'es' ? 'Registrado por' : 'Recorded by'} ${item.actorId}` : ''}` : ''}</p>{data.preferences?.canRecord ? <p className="mt-2 flex flex-wrap gap-4"><a className="underline" href={`${path}?purpose=${purpose}&decision=granted`}>{locale === 'es' ? 'Registrar permiso' : 'Record permission'}</a><a className="underline" href={`${path}?purpose=${purpose}&decision=withdrawn`}>{locale === 'es' ? 'Registrar retirada' : 'Record withdrawal'}</a></p> : null}</div>
+          })}
+          <p><a className="underline" href={`${native.actionPath}/communication-preferences?view=history`}>{locale === 'es' ? 'Ver historial' : 'View preference history'}</a> · <a className="underline" href={`${native.actionPath}/communication-preferences?view=dispatches`}>{locale === 'es' ? 'Ver historial de envíos' : 'View email delivery history'}</a></p>
+        </section>
+      ) : null}
+
+      <section aria-labelledby="client-heading" className={`${cardClass} p-6`}>
+        <h2 id="client-heading" className="sr-only">{context.client.displayName}</h2>
+        <dl className="grid grid-cols-1 gap-y-1">
+          <CommonField
+            native={native} labels={labels} field="display_name" label={labels.displayName} saved={context.client.displayName}
+            inputType="text" maxLength={200} required canUpdate={context.canUpdate} busy={busy}
+            onSave={(value) => run(() => updateClientField({ data: { workspaceId, clientId, csrf, body: { field: 'display_name', value, version } } }), 'field')}
+          />
+          <CommonField
+            native={native} labels={labels} field="email" label={labels.email} saved={context.client.email}
+            inputType="email" maxLength={254} canUpdate={context.canUpdate} busy={busy}
+            onSave={(value) => run(() => updateClientField({ data: { workspaceId, clientId, csrf, body: { field: 'email', value, version } } }), 'field')}
+          />
+          <CommonField
+            native={native} labels={labels} field="phone" label={labels.phone} saved={context.client.phone}
+            inputType="tel" maxLength={50} canUpdate={context.canUpdate} busy={busy}
+            onSave={(value) => run(() => updateClientField({ data: { workspaceId, clientId, csrf, body: { field: 'phone', value, version } } }), 'field')}
+          />
+        </dl>
+        {context.emailVerification ? (
+          <div className="mt-4">
+            <p role="status">
+              {context.emailVerification.verified
+                ? context.emailVerification.method === 'attestation'
+                  ? (locale === 'es' ? 'Correo verificado por declaración del personal.' : 'Email verified by staff attestation.')
+                  : (locale === 'es' ? 'Correo verificado mediante código.' : 'Email verified by code.')
+                : context.emailVerification.challengeState === 'expired'
+                  ? (locale === 'es' ? 'Correo sin verificar. El código venció.' : 'Email unverified. The code expired.')
+                  : context.emailVerification.challengeState === 'pending'
+                    ? (locale === 'es' ? 'Correo sin verificar. Código pendiente.' : 'Email unverified. Code pending.')
+                    : (locale === 'es' ? 'Correo sin verificar.' : 'Email unverified.')}
+            </p>
+            {context.canVerifyEmail && context.client.email && !archived ? (
+              <div className="mt-3 space-y-3">
+                <EmailVerificationForms workspaceId={workspaceId} clientId={clientId} csrf={csrf} es={locale === 'es'} disabled={busy} onRefresh={() => { void refresh() }} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="mt-6">
+          <h3 className="text-sm font-semibold">{labels.notes}</h3>
+          <NotesField
+            native={native} labels={labels} saved={context.client.notes} canUpdate={context.canUpdate} busy={busy}
+            onSave={(value) => run(() => updateClientField({ data: { workspaceId, clientId, csrf, body: { field: 'notes', value, version } } }), 'field')}
+          />
+        </div>
+      </section>
+
+      {context.customValuesVisible ? (
+        <section aria-labelledby="custom-values-heading" className={`${cardClass} p-6`}>
+          <h2 id="custom-values-heading" className="text-xl font-bold">{labels.customFields}</h2>
+          {context.customValues.length === 0 ? (
+            <p className="mt-2">{labels.valuesNone}</p>
+          ) : (
+            <dl className="mt-3 grid grid-cols-1 gap-y-4">
+              {context.customValues.map((row) => (
+                <CustomValueField
+                  native={native} key={row.fieldId} labels={labels} locale={locale} row={row}
+                  canUpdate={context.canUpdate} busy={busy}
+                  onSave={(value) => run(() => setClientValue({ data: { workspaceId, clientId, csrf, fieldId: row.fieldId, body: { value, version } } }), 'value')}
+                  onClear={() => run(() => clearClientValue({ data: { workspaceId, clientId, csrf, fieldId: row.fieldId, body: { version } } }), 'value')}
+                />
+              ))}
+            </dl>
+          )}
+        </section>
+      ) : null}
+
+      {bookingResult?.status === 'ok' ? (
+        <section aria-labelledby="bookings-heading" className="flex flex-col rounded-lg border border-border bg-card p-6">
+          <h2 id="bookings-heading" className="text-xl font-bold">{search.bookings ? labels.bookingsAll : labels.bookings}</h2>
+          {search.bookings ? (
+            <nav aria-label={labels.bookingsAll} className="mt-3 flex flex-wrap gap-4">
+              <a href={`${clientURL}?${bookingParams({ bookings: 'all', period: 'upcoming' })}`} aria-current={search.period === 'upcoming' ? 'page' : undefined}>{labels.upcoming}</a>
+              <a href={`${clientURL}?${bookingParams({ bookings: 'all', period: 'past' })}`} aria-current={search.period === 'past' ? 'page' : undefined}>{labels.past}</a>
+            </nav>
+          ) : null}
+          {bookingResult.data.bookings.length === 0 ? <p className="mt-2">{labels.bookingsEmpty}</p> : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {bookingResult.data.bookings.map((booking) => (
+                <li key={booking.id} className="flex flex-col gap-2">
+                  <a className="block break-words underline underline-offset-2" href={booking.status === 'group'
+                    ? `${base}/scheduling?groupSession=${encodeURIComponent(booking.id)}`
+                    : `${base}/scheduling?${new URLSearchParams({
+                      client: clientId, ...(search.list ? { list: search.list } : {}),
+                      period: search.bookings ? search.period : 'upcoming',
+                      page: String(search.bookings ? search.booking_page : 1), booking: booking.id,
+                    })}#booking-${encodeURIComponent(booking.id)}`}>
+                    {booking.start.replace('T', ' ')} · {booking.resourceName}{booking.entryName ? ` · ${booking.entryName}` : ''}
+                  </a>
+                  {booking.status === 'group' && data.status === 'ok' ? (
+                    <FollowUpEventPanel workspaceId={workspaceId} clientId={clientId} csrf={csrf} locale={locale} bookingId={booking.id} idPrefix={`booking-${booking.id}`} context={data.followUp} unavailable={data.followUpUnavailable} onUpdated={() => { void refresh() }} />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {search.bookings ? (
+            <nav aria-label={labels.bookingsAll} className="mt-3 flex flex-wrap gap-4">
+              {search.booking_page > 1 ? <a href={`${clientURL}?${bookingParams({ bookings: 'all', period: search.period, booking_page: String(search.booking_page - 1) })}`}>{labels.previous}</a> : null}
+              {bookingResult.data.hasNext ? <a href={`${clientURL}?${bookingParams({ bookings: 'all', period: search.period, booking_page: String(search.booking_page + 1) })}`}>{labels.next}</a> : null}
+              <a href={`${clientURL}?${bookingParams({})}`}>{labels.backSummary}</a>
+            </nav>
+          ) : <p className="mt-3"><a href={`${clientURL}?${bookingParams({ bookings: 'all' })}`}>{labels.viewBookings}</a></p>}
+        </section>
+      ) : null}
+
+      {financeEnabled && <p><a href={`${base}/finance/receivables?clientId=${encodeURIComponent(clientId)}`}>{locale === 'es' ? 'Cuentas por cobrar de este cliente' : 'Receivables for this client'}</a></p>}
+      {context.engagementsEnabled ? (
+        <section aria-labelledby="engagement-heading" className={`${cardClass} p-6`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="engagement-heading" className="text-xl font-bold">{labels.engagements}</h2>
+            {context.canCreateEngagement && !archived && context.hasOpenStage ? (
+              <a href={`${base}/engagements/new?client=${encodeURIComponent(clientId)}`} className={buttonVariants({ variant: 'default', className: 'min-h-11' })}>
+                {labels.newEngagement}
+              </a>
+            ) : null}
+          </div>
+          {context.canCreateEngagement && context.canReadStages && !context.hasOpenStage ? (
+            <div className="mt-2">
+              <p>{labels.noOpenStage}</p>
+              {context.canManageFields ? (
+                <a href={`${base}/settings/engagement-stages`} className={buttonVariants({ variant: 'outline', size: 'sm', className: 'mt-2' })}>{labels.setupStages}</a>
+              ) : <p className="mt-1">{labels.askAdmin}</p>}
+            </div>
+          ) : null}
+          {context.engagements.length === 0 ? (
+            <p className="mt-2">{labels.engagementsEmpty}</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-2">
+              {context.engagements.map((item) => (
+                <li key={item.id}>
+                  <a href={`${base}/engagements/${encodeURIComponent(item.id)}${search.list ? `?${new URLSearchParams({ list: search.list })}` : ''}`} className={`${cardClass} block p-4 no-underline hover:bg-muted focus-visible:bg-muted`}>
+                    <span className="block break-words font-semibold">{item.name}</span>
+                    {item.stageName ? (
+                      <span className="mt-1 block break-words text-sm">{labels.stage}: {item.stageName}</span>
+                    ) : null}
+                    {item.open ? (
+                      <span className="mt-1 block break-words text-sm">
+                        {item.nextActionText ? `${labels.nextAction}: ${item.nextActionText}` : labels.noNextAction}
+                        {item.nextActionDueDate ? ` · ${labels.due}: ${item.nextActionDueDate}` : ''}
+                        {item.nextActionOwner ? ` · ${labels.owner}: ${item.nextActionOwner}` : ''}
+                      </span>
+                    ) : null}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
+      {cases?.status === 'ok' && <section aria-labelledby="review-cases-heading" className={`${cardClass} p-6`}>
+        <h2 id="review-cases-heading" className="text-xl font-bold">{locale === 'es' ? 'Casos abiertos' : 'Open cases'}</h2>
+        {cases.queue.cases.length === 0 ? <p>{locale === 'es' ? 'No hay casos abiertos.' : 'No open cases.'}</p> : <ul>{cases.queue.cases.map((item) => <li key={item.id}><a className="underline" href={`${base}/review-cases/${encodeURIComponent(item.id)}?clientId=${encodeURIComponent(clientId)}`}>{item.reason}</a> — {item.nextAction} — {cases.queue.members.find((member) => member.id === item.assigneeId)?.email ?? (item.assigneeId === cases.queue.currentUserId ? (locale === 'es' ? 'Tú' : 'You') : (locale === 'es' ? 'No disponible' : 'Unavailable'))}</li>)}</ul>}
+        <a className="underline" href={`${base}/review-cases?clientId=${encodeURIComponent(clientId)}`}>{locale === 'es' ? 'Ver historial de casos' : 'View case history'}</a>
+        {cases.queue.canCreate && cases.queue.eligibleAssignees.length > 0 && <a className="underline" href={`${base}/review-cases/new?clientId=${encodeURIComponent(clientId)}`}>{locale === 'es' ? 'Crear caso' : 'Create case'}</a>}
+      </section>}
+
+      {context.onboarding ? <ClientOnboardingChecklist state={context.onboarding} canUpdate={Boolean(context.canUpdateOnboarding) && !archived} transactions={Boolean(context.onboardingTransactions)} workspacePath={base} locale={locale} engagements={context.engagements} busy={busy} onSubmit={async (body) => run(() => updateClientOnboarding({ data: { workspaceId, clientId, csrf, body } }), 'onboarding')} /> : null}
+
+      {data.status === 'ok' && (data.messagesUnavailable || data.outboundMessages.length > 0 || data.messagesPage > 1 || data.preferences) ? (
+        <section aria-labelledby="outbound-messages-heading" className={`${cardClass} p-6`}>
+          <h2 id="outbound-messages-heading" className="text-xl font-bold">{locale === 'es' ? 'Mensajes salientes' : 'Outbound messages'}</h2>
+          <p>{locale === 'es' ? 'El historial refleja resultados reales del proveedor; aceptado no confirma entrega ni lectura.' : 'History reflects actual provider outcomes; accepted does not confirm delivery or reading.'}</p>
+          {data.messagesUnavailable ? <p role="status">{locale === 'es' ? 'El historial de mensajes no está disponible.' : 'Message history is unavailable.'}</p> : null}
+          {!data.messagesUnavailable && data.outboundMessages.length === 0 ? <p>{locale === 'es' ? 'No hay mensajes salientes registrados.' : 'No outbound messages recorded.'}</p> : null}
+          {data.outboundMessages.length > 0 ? (
+            <ol className="mt-3 flex flex-col gap-4">
+              {data.outboundMessages.map((item) => (
+                <li key={item.id} className="border-t pt-3">
+                  <p className="font-medium break-words">{item.subject}</p>
+                  <p>{MESSAGE_STATUS_LABELS[locale][item.status] ?? item.status}</p>
+                  <p>{locale === 'es' ? 'Destinatario' : 'Recipient'}: {item.recipientAddress} · {locale === 'es' ? 'Canal' : 'Channel'}: {locale === 'es' ? 'Correo electrónico' : 'Email'} · {item.purpose === 'operational' ? (locale === 'es' ? 'Operativo' : 'Operational') : (locale === 'es' ? 'Promocional' : 'Promotional')}</p>
+                  <p>{locale === 'es' ? 'Intentos' : 'Attempts'}: {item.attemptCount} · {item.createdAt.replace('T', ' ').replace(/Z$/, ' UTC')}</p>
+                  {item.lastError ? <p>{locale === 'es' ? 'Motivo' : 'Reason'}: {MESSAGE_REASON_LABELS[locale][item.lastError] ?? item.lastError}</p> : null}
+                  {item.reconciliationDue && item.status !== 'canceled' ? <p role="status">{locale === 'es' ? 'Requiere reconciliación manual antes de un nuevo mensaje.' : 'Manual reconciliation is required before a new message.'}</p> : null}
+                  {item.reconciliationNote ? <p>{locale === 'es' ? 'Reconciliación' : 'Reconciliation'}: {item.reconciliationNote}</p> : null}
+                  <details className="mt-2">
+                    <summary className="min-h-11 cursor-pointer">{locale === 'es' ? 'Ver mensaje' : 'View message'}</summary>
+                    <p className="whitespace-pre-wrap break-words">{item.body}</p>
+                  </details>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          <nav aria-label={locale === 'es' ? 'Mensajes salientes' : 'Outbound messages'} className="mt-3 flex flex-wrap gap-2">
+            {data.messagesPage > 1 ? <a href={`?${new URLSearchParams({ messages_page: String(data.messagesPage - 1), ...(search.timeline_page > 1 ? { timeline_page: String(search.timeline_page) } : {}), ...(search.list ? { list: search.list } : {}) })}#outbound-messages-heading`} className={buttonVariants({ variant: 'outline', size: 'sm', className: 'min-h-11' })}>{locale === 'es' ? 'Página anterior' : 'Previous messages'}</a> : null}
+            {data.messagesHasMore ? <a href={`?${new URLSearchParams({ messages_page: String(data.messagesPage + 1), ...(search.timeline_page > 1 ? { timeline_page: String(search.timeline_page) } : {}), ...(search.list ? { list: search.list } : {}) })}#outbound-messages-heading`} className={buttonVariants({ variant: 'outline', size: 'sm', className: 'min-h-11' })}>{locale === 'es' ? 'Página siguiente' : 'Next messages'}</a> : null}
+          </nav>
+        </section>
+      ) : null}
+      {data.status === 'ok' && data.receivableReminders.length > 0 ? <ClientReceivableReminders workspaceId={workspaceId} reminders={data.receivableReminders} locale={locale} /> : null}
+      <section aria-labelledby="client-timeline-heading" className={`${cardClass} p-6`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="client-timeline-heading" className="text-xl font-bold">{labels.timeline}</h2>
+          {data.status === 'ok' && !archived && data.preferences?.canRecord ? (
+            <a href={`${base}/clients/${encodeURIComponent(clientId)}/messages/new`} className={buttonVariants({ variant: 'outline', className: 'min-h-11' })}>{locale === 'es' ? 'Redactar mensaje' : 'Compose message'}</a>
+          ) : null}
+        </div>
+        {context.timeline.length === 0 ? (
+          <p className="mt-2">{labels.timelineEmpty}</p>
+        ) : (
+          <Timeline aria-label={labels.timeline} className="mt-3">
+            {context.timeline.map((entry) => (
+              <TimelineItem key={entry.id} id={`timeline-${entry.id}`}>
+                <TimelineMarker />
+                <TimelineConnector />
+                <TimelineTitle className="flex flex-wrap items-center gap-2">
+                  <strong className={badgeVariants({ variant: 'default' })}>{entry.type === 'message' ? (locale === 'es' ? 'Mensaje registrado' : 'Recorded message') : (TYPE_LABELS[locale][entry.type] ?? entry.type)}</strong>
+                  {entry.direction ? <span>{entry.direction === 'incoming' ? (locale === 'es' ? 'Entrante' : 'Incoming') : (locale === 'es' ? 'Saliente' : 'Outgoing')}</span> : null}
+                  {entry.channel ? <span className="text-sm font-normal">{CHANNEL_LABELS[locale][entry.channel] ?? entry.channel}</span> : null}
+                </TimelineTitle>
+                <TimelineTime dateTime={entry.createdAt}>{entry.type === 'message' ? (locale === 'es' ? 'Registrado: ' : 'Recorded: ') : ''}{entry.createdAt.replace('T', ' ').replace(/Z$/, ' UTC')}</TimelineTime>
+                <TimelineDescription className="whitespace-pre-wrap break-words text-foreground">{entry.text}</TimelineDescription>
+                {cases?.status === 'ok' && cases.queue.canCreate && cases.queue.eligibleAssignees.length > 0 && <a className="underline" href={`${base}/review-cases/new?clientId=${encodeURIComponent(clientId)}&sourceId=${encodeURIComponent(entry.id)}`}>{locale === 'es' ? 'Crear caso desde esta entrada' : 'Create case from this entry'}</a>}
+
+                {entry.correctsId ? (
+                  <TimelineDescription>
+                    {labels.timelineCorrects}:{' '}
+                    <a href={`?timeline_page=${entry.correctsPage ?? search.timeline_page}#timeline-${entry.correctsId}`} className="underline underline-offset-4">{entry.correctsId}</a>
+                  </TimelineDescription>
+                ) : null}
+                <TimelineDescription>
+                  {labels.timelineAuthor}: {entry.authorEmail || labels.timelineDeletedAuthor}
+                </TimelineDescription>
+              </TimelineItem>
+            ))}
+          </Timeline>
+        )}
+        <nav aria-label={labels.timeline} className="mt-4 flex flex-wrap gap-2">
+          {search.timeline_page > 1 ? (
+            <a href={`?timeline_page=${search.timeline_page - 1}#client-timeline-heading`} className={buttonVariants({ variant: 'default', size: 'sm', className: 'min-h-11' })}>{labels.previous}</a>
+          ) : null}
+          {context.timelineHasMore ? (
+            <a href={`?timeline_page=${search.timeline_page + 1}#client-timeline-heading`} className={buttonVariants({ variant: 'default', size: 'sm', className: 'min-h-11' })}>{labels.next}</a>
+          ) : null}
+        </nav>
+
+        {context.canUpdate && data.status === 'ok' ? (
+          <RecordMessageForm requestKey={data.messageRequestKey} correctionOptions={context.timeline} locale={locale} busy={busy} onSubmit={async (body) => run(() => addClientTimelineEntry({ data: { workspaceId, clientId, csrf, body } }), 'timeline')} />
+        ) : null}
+        {context.canUpdate ? (
+          <TimelineForm
+            native={native} labels={labels} locale={locale} busy={busy}
+            correctionOptions={context.timeline.map((entry) => ({ id: entry.id, text: entry.text }))}
+            onSubmit={async (body) => {
+              const ok = await run(
+                () => addClientTimelineEntry({ data: { workspaceId, clientId, csrf, body } }),
+                'timeline',
+              )
+              return ok
+            }}
+          />
+        ) : null}
+      </section>
+    </div>
+  )
+}
+
+function CommonField(props: {
+  native: NativeFormProps
+  labels: Labels
+  field: string
+  label: string
+  saved: string
+  inputType: string
+  maxLength: number
+  required?: boolean
+  canUpdate: boolean
+  busy: boolean
+  onSave: (value: string) => Promise<boolean>
+}) {
+  const { labels } = props
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(props.saved)
+  useEffect(() => { if (!editing) setDraft(props.saved) }, [props.saved, editing])
+  const inputId = `inline-${props.field}`
+  if (!props.canUpdate) {
+    return (
+      <>
+        <dt className="mt-3 text-sm font-semibold first:mt-0">{props.label}{props.required ? '' : ` ${labels.optional}`}</dt>
+        <dd className="min-w-0 break-words">{props.saved || <span className="status-line">{labels.valueNone}</span>}</dd>
+      </>
+    )
+  }
+  return (
+    <>
+      <dt className="mt-3 text-sm font-semibold first:mt-0">{props.label}{props.required ? '' : ` ${labels.optional}`}</dt>
+      <dd className="min-w-0 break-words">
+        {editing ? (
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void props.onSave(draft).then((ok) => { if (ok) setEditing(false) }) }}>
+            <div className="min-w-0 flex-1">
+              <label htmlFor={inputId} className="sr-only">{props.label}</label>
+              <ShadcnInput
+                id={inputId} name="value" type={props.inputType} required={props.required} maxLength={props.maxLength} autoComplete="off"
+                value={draft} disabled={props.busy} onChange={(e) => setDraft(e.target.value)}
+                className="min-h-11 w-full"
+              />
+            </div>
+            <button type="submit" className={buttonVariants({ variant: 'default', className: 'min-h-11' })} disabled={props.busy}>{labels.save}</button>
+            <button type="button" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={props.busy} onClick={() => { setDraft(props.saved); setEditing(false) }}>{labels.cancel}</button>
+          </form>
+        ) : (
+          <>
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 break-words">{props.saved || labels.valueNone}</span>
+              <button type="button" className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'min-h-11' })} disabled={props.busy} onClick={() => setEditing(true)}>{labels.edit}</button>
+            </span>
+          </>
+        )}
+      </dd>
+    </>
+  )
+}
+
+function NotesField(props: {
+  native: NativeFormProps
+  labels: Labels
+  saved: string
+  canUpdate: boolean
+  busy: boolean
+  onSave: (value: string) => Promise<boolean>
+}) {
+  const { labels } = props
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(props.saved)
+  useEffect(() => { if (!editing) setDraft(props.saved) }, [props.saved, editing])
+  if (!props.canUpdate) {
+    return props.saved ? (
+      <p className="whitespace-pre-wrap break-words">{props.saved}</p>
+    ) : <p className="status-line">{labels.valueNone}</p>
+  }
+  if (!editing) {
+    return (
+      <div>
+        <p className="whitespace-pre-wrap break-words">{props.saved || labels.valueNone}</p>
+        <button type="button" className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'mt-1 min-h-11' })} disabled={props.busy} onClick={() => setEditing(true)}>{labels.edit}</button>
+      </div>
+    )
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void props.onSave(draft).then((ok) => { if (ok) setEditing(false) }) }}>
+      <label htmlFor="inline-notes" className="sr-only">{labels.notes}</label>
+      <Textarea
+        id="inline-notes" name="value" maxLength={5000} value={draft} disabled={props.busy}
+        onChange={(e) => setDraft(e.target.value)} className="min-h-24 w-full"
+      />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="submit" className={buttonVariants({ variant: 'default', className: 'min-h-11' })} disabled={props.busy}>{labels.save}</button>
+        <button type="button" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={props.busy} onClick={() => { setDraft(props.saved); setEditing(false) }}>{labels.cancel}</button>
+      </div>
+    </form>
+  )
+}
+
+function displayFor(labels: Labels, row: ClientDetailValue): string {
+  if (row.value == null) return labels.valueNone
+  if (row.type === 'yes_no') return row.value === 'true' ? labels.yes : labels.no
+  return row.displayValue || row.value
+}
+
+function CustomValueField(props: {
+  native: NativeFormProps
+  labels: Labels
+  locale: Locale
+  row: ClientDetailValue
+  canUpdate: boolean
+  busy: boolean
+  onSave: (value: string) => Promise<boolean>
+  onClear: () => Promise<boolean>
+}) {
+  const { labels, row } = props
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(row.value ?? '')
+  useEffect(() => { if (!editing) setDraft(row.value ?? '') }, [row.value, editing])
+  const inputId = `value-${row.fieldId}`
+  const display = displayFor(labels, row)
+  return (
+    <div>
+      <dt className="text-sm font-semibold">{row.label}</dt>
+      <dd className="min-w-0 break-words">
+        {!props.canUpdate || !editing ? (
+          <>
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{display}</span>
+              {props.canUpdate ? (
+                <button type="button" className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'min-h-11' })} disabled={props.busy} onClick={() => setEditing(true)}>{labels.edit}</button>
+              ) : null}
+            </span>
+          </>
+        ) : (
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(e) => { e.preventDefault(); void props.onSave(draft).then((ok) => { if (ok) setEditing(false) }) }}
+          >
+            <input type="hidden" name="operation" value="value" />
+            <input type="hidden" name="fieldId" value={row.fieldId} />
+            <div className="min-w-0 basis-full sm:flex-1">
+              <label htmlFor={inputId} id={`${inputId}-label`} className="sr-only">{row.label}</label>
+              {row.type === 'yes_no' ? (
+                <ShadcnSelect id={inputId} name="value" value={draft} disabled={props.busy} onValueChange={(next) => setDraft((typeof next === 'string' ? next : ''))} className="min-h-11 w-full" items={[{ value: '', label: labels.chooseValue, disabled: true }, { value: 'true', label: labels.yes }, { value: 'false', label: labels.no }]} />
+              ) : row.type === 'single_choice' ? (
+                <ShadcnSelect id={inputId} name="value" value={draft} disabled={props.busy} onValueChange={(next) => setDraft((typeof next === 'string' ? next : ''))} className="min-h-11 w-full" items={[{ value: '', label: labels.chooseValue, disabled: true }, ...row.choices.map((choice) => (
+                    ({ value: String(choice.value), label: choice.label })
+                  ))]} />
+              ) : (
+                row.type === 'date' ? (
+                  <DateInput
+                    id={inputId} name="value" aria-labelledby={`${inputId}-label`}
+                    value={draft || null} disabled={props.busy} onValueChange={(next) => setDraft(next ?? '')}
+                    className="min-h-11 w-full"
+                  />
+                ) : row.type === 'number' ? (
+                  <NumberInput
+                    id={inputId} name="value"
+                    value={draft !== '' && Number.isFinite(Number(draft)) ? Number(draft) : null} disabled={props.busy} onValueChange={(next) => setDraft(next === null ? '' : String(next))}
+                    incrementLabel={labels.increase} decrementLabel={labels.decrease}
+                    className="min-h-11 w-full"
+                  />
+                ) : (
+                  <ShadcnInput
+                    id={inputId} name="value" type="text"
+                    value={draft} disabled={props.busy} onChange={(e) => setDraft(e.target.value)}
+                    className="min-h-11 w-full"
+                  />
+                )
+              )}
+            </div>
+            <button type="submit" className={buttonVariants({ variant: 'default', className: 'min-h-11' })} disabled={props.busy}>{labels.save}</button>
+            {row.value != null ? (
+              <button
+                type="button" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={props.busy}
+                onClick={() => void props.onClear().then((ok) => { if (ok) setEditing(false) })}
+              >
+                {labels.clear}
+              </button>
+            ) : null}
+            <button type="button" className={buttonVariants({ variant: 'outline', className: 'min-h-11' })} disabled={props.busy} onClick={() => { setDraft(row.value ?? ''); setEditing(false) }}>{labels.cancel}</button>
+          </form>
+        )}
+      </dd>
+    </div>
+  )
+}
+
+function EmailVerificationForms({ workspaceId, clientId, csrf, es, disabled, onRefresh }: { workspaceId: number; clientId: string; csrf: string; es: boolean; disabled: boolean; onRefresh: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (error) errorRef.current?.focus() }, [error])
+  async function send() {
+    if (busy || disabled) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const outcome = await sendClientEmailVerification({ data: { workspaceId, clientId, csrf } })
+      if (outcome.status >= 200 && outcome.status < 300) { setNotice(es ? 'Se envió un código de verificación.' : 'A verification code was sent.'); return }
+      setError(es ? 'No se pudo completar la verificación. Inténtalo de nuevo.' : 'Verification could not be completed. Try again.')
+    } catch { setError(es ? 'No se pudo completar la verificación. Inténtalo de nuevo.' : 'Verification could not be completed. Try again.') } finally { setBusy(false) }
+  }
+  async function attest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || disabled) return
+    const form = new FormData(event.currentTarget)
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const outcome = await attestClientEmailVerification({ data: { workspaceId, clientId, csrf, evidence: String(form.get('evidence') ?? '') } })
+      if (outcome.status >= 200 && outcome.status < 300) { setNotice(es ? 'Correo verificado por declaración del personal.' : 'Email verified by staff attestation.'); onRefresh(); return }
+      setError(es ? 'No se pudo completar la verificación. Inténtalo de nuevo.' : 'Verification could not be completed. Try again.')
+    } catch { setError(es ? 'No se pudo completar la verificación. Inténtalo de nuevo.' : 'Verification could not be completed. Try again.') } finally { setBusy(false) }
+  }
+  return <div className="mt-3 space-y-3">
+    {error ? <p ref={errorRef} tabIndex={-1} role="alert" className="outline-none">{error}</p> : null}
+    {notice ? <p role="status">{notice}</p> : null}
+    <form noValidate onSubmit={(event) => { event.preventDefault(); void send() }}>
+      <Button type="submit" variant="secondary" disabled={busy || disabled}>{es ? 'Enviar código de verificación' : 'Send verification code'}</Button>
+    </form>
+    <form noValidate className="space-y-2" onSubmit={(event) => void attest(event)}>
+      <label htmlFor="email-attestation-evidence" className="block">{es ? 'Referencia de la evidencia' : 'Evidence reference'}</label>
+      <input id="email-attestation-evidence" name="evidence" required maxLength={1000} className="min-h-11 w-full rounded-md border border-input bg-background px-3" />
+      <p>{es ? 'La declaración del personal no es una prueba independiente de identidad.' : 'Staff attestation is not independent proof of identity.'}</p>
+      <Button type="submit" variant="secondary" disabled={busy || disabled}>{es ? 'Registrar declaración' : 'Record staff attestation'}</Button>
+    </form>
+  </div>
+}
+
+function RecordMessageForm({ requestKey, correctionOptions, locale, busy, onSubmit }: { requestKey: string; correctionOptions: { id: string; text: string }[]; locale: Locale; busy: boolean; onSubmit: (body: { type: 'message'; channel: string; direction: string; text: string; requestKey: string; correctsId: string | null }) => Promise<boolean> }) {
+  const es = locale === 'es'
+  const [submitting, setSubmitting] = useState(false)
+  const disabled = Boolean(busy || submitting)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (disabled) return
+    const formElement = event.currentTarget
+    const data = new FormData(formElement)
+    setSubmitting(true)
+    try {
+      const ok = await onSubmit({
+        type: 'message', channel: String(data.get('channel') ?? ''), direction: String(data.get('direction') ?? ''),
+        text: String(data.get('text') ?? ''), requestKey, correctsId: String(data.get('correctsId') ?? '') || null,
+      })
+      if (ok) formElement.reset()
+    } finally { setSubmitting(false) }
+  }
+  return (
+    <form noValidate onSubmit={(event) => void submit(event)} className="mt-6 border-t border-border pt-4">
+      <h3 className="text-lg font-semibold">{es ? 'Registrar mensaje' : 'Record message'}</h3>
+      <p className="mt-2">{es ? 'Esto registra el mensaje; no lo envía.' : 'This records the message; it does not send it.'}</p>
+      <label className="mt-3 block" htmlFor="message-direction">{es ? 'Dirección' : 'Direction'}</label>
+      <select id="message-direction" name="direction" required defaultValue="" className="mt-1 min-h-11 w-full rounded border border-border bg-background px-3">
+        <option value="" disabled>{es ? 'Elige una dirección' : 'Choose a direction'}</option>
+        <option value="incoming">{es ? 'Entrante' : 'Incoming'}</option>
+        <option value="outgoing">{es ? 'Saliente' : 'Outgoing'}</option>
+      </select>
+      <label className="mt-3 block" htmlFor="message-channel">{es ? 'Canal' : 'Channel'}</label>
+      <select id="message-channel" name="channel" required defaultValue="" className="mt-1 min-h-11 w-full rounded border border-border bg-background px-3">
+        <option value="" disabled>{es ? 'Elige un canal' : 'Choose a channel'}</option>
+        {Object.entries(CHANNEL_LABELS[locale]).filter(([value]) => value !== '').map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <label className="mt-3 block" htmlFor="message-text">{es ? 'Texto' : 'Text'}</label>
+      <textarea id="message-text" name="text" required maxLength={2000} className="mt-1 min-h-32 w-full rounded border border-border bg-background p-3" />
+      <label className="mt-3 block" htmlFor="message-corrects">{es ? 'Corrige la entrada (opcional)' : 'Corrects entry (optional)'}</label>
+      <select id="message-corrects" name="correctsId" defaultValue="" className="mt-1 min-h-11 w-full rounded border border-border bg-background px-3">
+        <option value="">{es ? 'Ninguna' : 'None'}</option>
+        {correctionOptions.map((entry) => <option key={entry.id} value={entry.id}>{entry.id} — {entry.text}</option>)}
+      </select>
+      <button type="submit" disabled={disabled} className={buttonVariants({ className: 'mt-3 min-h-11' })}>{es ? 'Registrar mensaje' : 'Record message'}</button>
+    </form>
+  )
+}
+
+function TimelineForm(props: {
+  native: NativeFormProps
+  labels: Labels
+  locale: Locale
+  busy: boolean
+  correctionOptions: { id: string; text: string }[]
+  onSubmit: (body: { type: string; channel: string; text: string; correctsId: string | null }) => Promise<boolean>
+}) {
+  const { labels, locale } = props
+  const [text, setText] = useState('')
+  const [type, setType] = useState('note')
+  const [channel, setChannel] = useState('')
+  const [correctsId, setCorrectsId] = useState('')
+  const [fieldError, setFieldError] = useState<string | null>(null)
+  return (
+    <form
+      className="mt-6 border-t border-border pt-4"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        setFieldError(null)
+        if (!text.trim()) { setFieldError(labels.timelineRequired); return }
+        const ok = await props.onSubmit({ type, channel, text, correctsId: correctsId || null })
+        if (ok) { setText(''); setCorrectsId('') }
+      }}
+    >
+      <h3 className="text-lg font-semibold">{labels.timelineAdd}</h3>
+      <div className="mt-3">
+        <label htmlFor="timeline-text" className="block font-medium">{labels.timelineText}</label>
+        <Textarea
+          id="timeline-text" name="text" required maxLength={2000} value={text} disabled={props.busy}
+          aria-invalid={fieldError ? true : undefined}
+          aria-describedby={fieldError ? 'timeline-text-error' : undefined}
+          onChange={(e) => setText(e.target.value)} className="mt-1 min-h-32 w-full"
+        />
+        {fieldError ? <p id="timeline-text-error" role="alert" className="mt-1 text-sm text-destructive">{fieldError}</p> : null}
+      </div>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor="timeline-type" className="block font-medium">{labels.timelineType}</label>
+          <ShadcnSelect id="timeline-type" name="type" value={type} disabled={props.busy} onValueChange={(next) => setType((typeof next === 'string' ? next : ''))} className="mt-1 min-h-11 w-full" items={[...Object.entries(TYPE_LABELS[locale]).map(([value, label]) => (
+              ({ value: String(value), label: label })
+            ))]} />
+        </div>
+        <div>
+          <label htmlFor="timeline-channel" className="block font-medium">{labels.timelineChannel} {labels.optional}</label>
+          <ShadcnSelect id="timeline-channel" name="channel" value={channel} disabled={props.busy} onValueChange={(next) => setChannel((typeof next === 'string' ? next : ''))} className="mt-1 min-h-11 w-full" items={[...Object.entries(CHANNEL_LABELS[locale]).map(([value, label]) => (
+              ({ value: String(value), label: label })
+            ))]} />
+        </div>
+      </div>
+      <Collapsible className="mt-3" trigger={<>{labels.timelineCorrects} {labels.optional}</>} triggerClassName="px-0 py-0 hover:bg-transparent" panelClassName="mt-2">
+        <div>
+          <label htmlFor="timeline-corrects" className="block font-medium">{labels.timelineCorrects} {labels.optional}</label>
+          <Combobox id="timeline-corrects" name="correctsId" value={correctsId} disabled={props.busy} onValueChange={(next) => setCorrectsId((typeof next === 'string' ? next : ''))} className="mt-1 min-h-11 w-full" items={[{ value: '', label: labels.timelineNone }, ...props.correctionOptions.map((entry) => (
+              ({ value: String(entry.id), label: `${entry.id} — ${entry.text}` })
+            ))]} />
+        </div>
+      </Collapsible>
+      <button type="submit" className={buttonVariants({ variant: 'default', className: 'mt-3 min-h-11' })} disabled={props.busy} aria-busy={props.busy || undefined}>
+        {labels.timelineAdd}
+      </button>
+    </form>
+  )
+}
