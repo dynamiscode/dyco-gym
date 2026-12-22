@@ -1,0 +1,24 @@
+services:
+  app:
+    environment:
+      DATABASE_DRIVER: postgres
+      DATABASE_URL: postgres://dynamis_code:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/dynamis_code?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+  postgres:
+    image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
+    environment:
+      POSTGRES_DB: dynamis_code
+      POSTGRES_USER: dynamis_code
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dynamis_code -d dynamis_code"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - postgres-18-data:/var/lib/postgresql
+
+volumes:
+  postgres-18-data:

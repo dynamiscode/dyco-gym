@@ -1,0 +1,14 @@
+:8080 {
+	@private path /_internal/ui/v1 /_internal/ui/v1/*
+	handle @private {
+		respond 404
+	}
+
+	handle /healthz {
+		respond 204
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

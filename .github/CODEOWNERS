@@ -1,0 +1,17 @@
+# Default review owner for release-critical files. Replace with a verified maintainer team when one exists.
+/.github/CODEOWNERS @davidlondono
+/.github/workflows/ @davidlondono
+/Makefile @davidlondono
+/scripts/check-ci-policy.mjs @davidlondono
+/scripts/check-ci-policy.test.mjs @davidlondono
+/scripts/ci-paths.sh @davidlondono
+/.release/ @davidlondono
+/VERSION @davidlondono
+/CHANGELOG.md @davidlondono
+/Dockerfile @davidlondono
+/Dockerfile.assistant-worker @davidlondono
+/compose.ai*.yaml @davidlondono
+/deploy/ai/ @davidlondono
+/frontend/Dockerfile @davidlondono
+/release_assets.go @davidlondono
+/internal/scaffold/starter/base/.github/ @davidlondono

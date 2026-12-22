@@ -1,0 +1,48 @@
+package clients
+
+import (
+	"fmt"
+
+	"{{.Module}}/internal/appmodules/base"
+	catalogmodule "{{.Module}}/internal/appmodules/catalog"
+	clientmodule "{{.Module}}/internal/appmodules/clients"
+	coremodule "{{.Module}}/internal/appmodules/core"
+	httpclients "{{.Module}}/internal/httpapi/catalog/clients"
+	"{{.Module}}/internal/notifications"
+	schedulingclients "{{.Module}}/internal/scheduling/catalog/clients"
+)
+
+func Compose(shared *base.Services, core *coremodule.Services, catalog *catalogmodule.Services, clients *clientmodule.Services) (*schedulingclients.Service, error) {
+	if shared == nil || core == nil || catalog == nil || clients == nil {
+		return nil, fmt.Errorf("compose Clients+Catalog scheduling: missing module services")
+	}
+	if shared.Context == nil {
+		return nil, fmt.Errorf("compose Clients+Catalog scheduling: missing startup context")
+	}
+	if err := shared.Context.Err(); err != nil {
+		return nil, fmt.Errorf("compose Clients+Catalog scheduling: %w", err)
+	}
+
+	clients.ReplySources.SetCatalogFacts(replyFacts{})
+	service := schedulingclients.NewService(shared.DB, shared.Identity, catalog.Scheduling)
+	clients.Engagement.SetQueueBookings(service.QueueBookings)
+	clients.Intake.ConfigureCatalog()
+	clients.Clients.SetEmailChangeHook(service.RefreshClientRemindersTx)
+	service.SetEmailDispatch(clients.Clients)
+{{if .GroupSessions}}	clients.Clients.SetFollowUpSourceChecker(service.CheckFollowUpSourceTx)
+{{end}}
+	if err := service.ReconcileReminders(shared.Context); err != nil {
+		return nil, fmt.Errorf("reconcile booking reminders: %w", err)
+	}
+	if err := shared.Jobs.Register(notifications.BookingReminderKind, service.ReminderHandler(core.Mailer)); err != nil {
+		return nil, fmt.Errorf("register booking reminder handler: %w", err)
+	}
+{{if .GroupSessions}}	if err := shared.Jobs.Register(notifications.GroupReservationReminderKind, service.GroupReservationReminderHandler(core.Mailer)); err != nil {
+		return nil, fmt.Errorf("register group reservation reminder handler: %w", err)
+	}
+{{end}}
+	if err := httpclients.Register(shared.Router, service); err != nil {
+		return nil, fmt.Errorf("register Clients+Catalog HTTP routes: %w", err)
+	}
+	return service, nil
+}

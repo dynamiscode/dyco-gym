@@ -1,0 +1,715 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fast:
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: 1.4.5
+      - name: Run documentation checks
+        if: needs.changes.outputs.docs == 'true'
+        run: make doc-links
+      - name: Install frontend dependencies
+        if: needs.changes.outputs.docs != 'true'
+        run: make frontend-deps
+      - name: Run fast checks
+        if: needs.changes.outputs.docs != 'true'
+        run: make fast-check
+
+  go:
+    if: always() && needs.changes.outputs.full == 'true'
+    needs: [changes, go-lint, go-test, go-build, go-checks, go-race, postgres]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate pull request title
+        if: github.event_name == 'pull_request'
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Require Go verification
+        run: |
+          test '${{ needs.go-lint.result }}' = success
+          test '${{ needs.go-test.result }}' = success
+          test '${{ needs.go-build.result }}' = success
+          test '${{ needs.go-checks.result }}' = success
+          test '${{ needs.go-race.result }}' = success
+          test '${{ needs.postgres.result }}' = success
+
+  go-lint:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-go-lint-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-go-lint-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install frontend dependencies
+        run: make frontend-deps
+      - run: make lint
+
+  go-test:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Prepare fixture build cache
+        run: |
+          if [ -f scripts/table-browser-fixture.go ]; then
+            go build -o "$RUNNER_TEMP/table-browser-fixture" ./scripts/table-browser-fixture.go
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        with:
+          bun-version: 1.4.5
+      - name: Install frontend dependencies
+        run: cd frontend && npm ci
+      - name: Install Playwright Chromium
+        run: cd frontend && npx playwright install --with-deps chromium
+      - run: make test-unit
+
+  go-build:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-go-build-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-go-build-
+      - run: make build
+
+  go-checks:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check migration history
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/check-migration-history.sh "$BASE_SHA" "$HEAD_SHA"
+      - run: sh scripts/test-check-migration-history.sh
+      - run: sh scripts/test-check-postgres-test-results.sh
+      - run: sh scripts/test-shard-postgres-packages.sh
+      - run: bash scripts/test-ci-paths.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-go-checks-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-go-checks-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Check verification coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(make -n race)" = 'go test -race -timeout 30m ./...'
+          verify=$(make -n verify)
+          # scaffold-smoke runs in its own path-filtered job.
+          remaining=$(make -n frontend-deps lint test-unit test-go deps-check workflow-check generate-check build; make -n scaffold-smoke)
+          diff -u <(printf '%s\n' "$verify" | sed '/^go test -race -timeout 30m \.\/\.\.\.$/d') <(printf '%s\n' "$remaining")
+      - run: make deps-check workflow-check generate-check
+
+  scaffold-changes:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: filter
+        shell: bash
+        run: bash scripts/ci-paths.sh "$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
+
+  scaffold-smoke:
+    needs: [changes, scaffold-changes]
+    if: needs.changes.outputs.full == 'true' && needs.scaffold-changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make scaffold-smoke
+
+  storybook:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [template, starter]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.target == 'starter'
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Generate starter
+        if: matrix.target == 'starter'
+        run: |
+          go run ./cmd/scaffold \
+            -output "$RUNNER_TEMP/storybook-starter" -name Ledger -module example.com/acme/ledger \
+            -repository https://github.com/acme/ledger \
+            -security-url https://github.com/acme/ledger/security/advisories/new \
+            -maintainer @acme/platform -capabilities Core,Identity,Agent,Files,Clients,Catalog,Transactions \
+            -source https://github.com/dynamiscode/dynamis-code-apps-template \
+            -version 0.1.0 -commit 0123456789abcdef0123456789abcdef01234567
+      - name: Check stories and visual baselines
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          frontend="$GITHUB_WORKSPACE/frontend"
+          if [ "$TARGET" = starter ]; then
+            frontend="$RUNNER_TEMP/storybook-starter/frontend"
+          fi
+          docker run --rm -i --platform linux/amd64 \
+            -v "$frontend:/work" -w /work \
+            mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe bash -se <<'SCRIPT'
+          set -euo pipefail
+          npm ci
+          npm run build-storybook
+          npx playwright install --with-deps chromium
+          setsid npm run storybook > /tmp/storybook.log 2>&1 &
+          server=$!
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              cat /tmp/storybook.log
+            fi
+            kill -- "-$server" 2>/dev/null || true
+            wait "$server" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=false
+          for attempt in {1..120}; do
+            if curl --fail --silent http://127.0.0.1:6006/index.json > /dev/null; then
+              ready=true
+              break
+            fi
+            kill -0 "$server"
+            sleep 1
+          done
+          test "$ready" = true
+          node .storybook/check.mjs
+          node .storybook/visual.mjs
+          SCRIPT
+
+  template-smoke:
+    if: always() && needs.changes.outputs.full == 'true'
+    needs: [changes, scaffold-changes, scaffold-smoke, storybook]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require scaffold smoke when applicable
+        env:
+          CHANGES_RESULT: ${{ needs.scaffold-changes.result }}
+          RUN_SMOKE: ${{ needs.scaffold-changes.outputs.run }}
+          SMOKE_RESULT: ${{ needs.scaffold-smoke.result }}
+          STORYBOOK_RESULT: ${{ needs.storybook.result }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          test "$STORYBOOK_RESULT" = success
+          if [ "$RUN_SMOKE" = true ]; then
+            test "$SMOKE_RESULT" = success
+          else
+            test "$RUN_SMOKE" = false
+            test "$SMOKE_RESULT" = skipped
+          fi
+
+  go-race:
+    if: always() && needs.changes.outputs.full == 'true'
+    needs: [changes, postgres, go-web, go-scaffold]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require race verification
+        run: |
+          test '${{ needs.postgres.result }}' = success
+          test '${{ needs.go-web.result }}' = success
+          test '${{ needs.go-scaffold.result }}' = success
+
+  go-web:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race -timeout 60m ./internal/uiapi ./internal/realtime ./internal/oidcflow ./internal/transfer
+      - run: go test -race -tags oidcfixture -run '^Test(ExtractedOIDC|OIDCBegin|OIDCCallback)' ./internal/uiapi
+
+  go-scaffold:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race ./internal/scaffold ./cmd/scaffold
+
+  postgres:
+    if: always() && needs.changes.outputs.full == 'true'
+    needs: [changes, postgres-shards]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all PostgreSQL shards
+        run: test '${{ needs.postgres-shards.result }}' = success
+
+  postgres-shards:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    services:
+      postgres:
+        image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
+        env:
+          POSTGRES_DB: dynamis_code_test
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dynamis_code_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_TEST_URL: postgres://postgres@127.0.0.1:5432/dynamis_code_test?sslmode=disable
+      POSTGRES_ENGAGEMENT_ACTION_UPGRADE_TEST_URL: postgres://postgres@127.0.0.1:5432/engagement_action_upgrade_test?sslmode=disable
+      POSTGRES_ENGAGEMENT_NAMES_UPGRADE_TEST_URL: postgres://postgres@127.0.0.1:5432/engagement_names_upgrade_test?sslmode=disable
+      POSTGRES_WORKSPACE_CURRENCIES_UPGRADE_TEST_URL: postgres://postgres@127.0.0.1:5432/workspace_currencies_upgrade_test?sslmode=disable
+      POSTGRES_ITEMS_UPGRADE_TEST_URL: postgres://postgres@127.0.0.1:5432/items_upgrade_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-postgres-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-postgres-
+      - name: Provide PostgreSQL 18 client tools
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/pg18-bin"
+          mkdir -p "$bin"
+          cat > "$bin/pg_dump" <<'WRAPPER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          image='postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df'
+          env_args=()
+          for key in PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSSLMODE; do
+            value="${!key:-}"
+            if [[ -n "$value" ]]; then env_args+=(-e "$key=$value"); fi
+          done
+          file=''
+          args=()
+          while (($#)); do
+            case "$1" in
+              --file) file="$2"; shift 2 ;;
+              --file=*) file="${1#--file=}"; shift ;;
+              *) args+=("$1"); shift ;;
+            esac
+          done
+          if [[ -n "$file" ]]; then
+            docker run --rm --network host "${env_args[@]}" "$image" pg_dump "${args[@]}" > "$file"
+          else
+            docker run --rm --network host "${env_args[@]}" "$image" pg_dump "${args[@]}"
+          fi
+          WRAPPER
+          cat > "$bin/pg_restore" <<'WRAPPER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          image='postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df'
+          if (($# < 1)); then echo 'pg_restore requires a backup path' >&2; exit 2; fi
+          env_args=()
+          for key in PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSSLMODE; do
+            value="${!key:-}"
+            if [[ -n "$value" ]]; then env_args+=(-e "$key=$value"); fi
+          done
+          backup="${@: -1}"
+          args=("${@:1:$(($# - 1))}")
+          docker run --rm --network host -i "${env_args[@]}" "$image" pg_restore "${args[@]}" < "$backup"
+          WRAPPER
+          chmod +x "$bin/pg_dump" "$bin/pg_restore"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Prepare dedicated migration databases
+        run: |
+          set -eu
+          command -v pg_dump
+          command -v pg_restore
+          for db in engagement_action_upgrade_test engagement_names_upgrade_test workspace_currencies_upgrade_test items_upgrade_test; do
+            docker exec "${{ job.services.postgres.id }}" createdb -U postgres "$db"
+          done
+      - name: Run race tests and require PostgreSQL upgrades
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          go list -f '{{.ImportPath}} {{len .TestGoFiles}} {{len .XTestGoFiles}}' ./... > "$RUNNER_TEMP/packages"
+          sh scripts/shard-postgres-packages.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/shards"
+          mapfile -t packages < "$RUNNER_TEMP/shards/$SHARD"
+          go test -race -json -timeout 60m "${packages[@]}" | tee "$RUNNER_TEMP/postgres-test.jsonl"
+          sh scripts/check-postgres-test-results.sh "$RUNNER_TEMP/postgres-test.jsonl" "$RUNNER_TEMP/shards/$SHARD"
+
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      web: ${{ steps.paths.outputs.web }}
+      ux: ${{ steps.paths.outputs.ux }}
+      run: ${{ steps.paths.outputs.run }}
+      docs: ${{ steps.paths.outputs.docs }}
+      full: ${{ steps.paths.outputs.full }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        shell: bash
+        run: bash scripts/ci-paths.sh "$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
+
+  accessibility:
+    needs: [changes, browser-smoke, browser-regression]
+    if: always() && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.result == 'success' && github.event_name == 'pull_request' && needs.changes.outputs.ux == 'true'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.result == 'success' && github.event_name == 'pull_request' && needs.changes.outputs.ux == 'true'
+        with:
+          node-version: 24
+      - name: Require browser UX evidence
+        if: needs.changes.result == 'success' && github.event_name == 'pull_request' && needs.changes.outputs.ux == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-current-pr-ux-review.mjs "$GITHUB_EVENT_PATH"
+      - name: Require browser smoke checks
+        if: always()
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          WEB: ${{ needs.changes.outputs.web }}
+          UX: ${{ needs.changes.outputs.ux }}
+          EVENT_NAME: ${{ github.event_name }}
+          BROWSER_RESULT: ${{ needs.browser-smoke.result }}
+          REGRESSION_RESULT: ${{ needs.browser-regression.result }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          if [ "$WEB" = true ] || [ "$UX" = true ] || [ "$EVENT_NAME" != pull_request ]; then
+            test "$BROWSER_RESULT" = success
+            test "$REGRESSION_RESULT" = success
+          else
+            test "$BROWSER_RESULT" = skipped
+            test "$REGRESSION_RESULT" = skipped
+          fi
+
+  browser-smoke:
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.web == 'true' || needs.changes.outputs.ux == 'true' || github.event_name != 'pull_request')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [accessibility-smoke, webmcp-smoke, starter-webmcp-smoke]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+      - name: Install Playwright Chromium
+        run: cd frontend && npx playwright install --with-deps chromium
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-accessibility-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-accessibility-
+      - name: Build browser smoke binaries
+        if: matrix.target != 'starter-webmcp-smoke'
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-smoke-bin"
+          go build -o "$RUNNER_TEMP/browser-smoke-bin/" ./cmd/server ./cmd/bootstrap-admin ./cmd/webmcpfixture
+      - run: make accessibility-smoke
+        if: matrix.target == 'accessibility-smoke'
+        env:
+          BROWSER_SMOKE_BIN_DIR: ${{ runner.temp }}/browser-smoke-bin
+      - run: make webmcp-smoke
+        if: matrix.target == 'webmcp-smoke'
+        env:
+          BROWSER_SMOKE_BIN_DIR: ${{ runner.temp }}/browser-smoke-bin
+          WEBMCP_REQUIRE_NATIVE: "1"
+      - run: make "${{ matrix.target }}"
+        if: matrix.target == 'starter-webmcp-smoke'
+
+  browser-regression:
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.web == 'true' || needs.changes.outputs.ux == 'true' || github.event_name != 'pull_request')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: root-forms
+            target: ssr-regression.test.mjs
+            pattern: '^SSR (remaining migrated interactions|settings identity|invitation|workspace settings|email provider validation)'
+          - name: root-journeys
+            target: ssr-regression.test.mjs
+            pattern: '^SSR (?!remaining migrated interactions|settings identity|invitation|workspace settings|email provider validation)'
+          - name: clients-inventory
+            target: ssr-regression-clients.test.mjs
+            pattern: '^(SSR (inventory|public offering|public ingress)|JavaScript session)'
+          - name: clients-other
+            target: ssr-regression-clients.test.mjs
+            pattern: '^(SSR client (context journey|email dispatch history, access and preference draft retention (root|generated-full)|outbound message compose review cancel confirm and history)|staff reservation review .*|SSR group courtesy journey|SSR onboarding (scoped access|journey)|SSR reply sources native journey|SSR review cases? .*|generated action recovery .*|action queue .*|due action .*|SSR promotional withdrawal capability links (root|generated-full))$'
+          - name: finance-a
+            target: ssr-regression-finance.test.mjs
+            pattern: '^(SSR (provider refund journey|collection history pagination and provider reviews|cards journey and authorization|position recognizable sources|settlement recovery and detail|receivable journey|receivable receipt journey) )'
+          - name: finance-b
+            target: ssr-regression-finance.test.mjs
+            pattern: '^(SSR (debt|receipt without expense category access|finance movement journey|finance transfer journey) )'
+          - name: finance-c
+            target: ssr-regression-finance.test.mjs
+            pattern: '^(SSR (expected expense journey|card payment and statement|card payable purchase|payables journey|supplier credits journey) )'
+          - name: finance-d1
+            target: ssr-regression-finance.test.mjs
+            pattern: '^SSR (starter theme generated-identity|obligations cutoff report drill-through and states generated-finance|finance and inventory reports CSV parity root|overdue receivable reminder settings, status and read-only states root)$'
+          - name: finance-d2
+            target: ssr-regression-finance.test.mjs
+            pattern: '^(SSR (supplier read only and denied generated-finance|obligations cutoff report drill-through and states root|finance and inventory reports CSV parity generated-(finance|inventory)|comparison recognized results, cash flow and return states (root|generated-finance)|overdue receivable reminder settings, status and read-only states generated-finance)|cash closing preserves account and period (root|generated-finance))$'
+          - name: platform
+            target: ssr-regression-platform.test.mjs
+          - name: reconciliation
+            target: ssr-reconciliation-safety.test.mjs
+          - name: stripe-exceptions
+            target: ssr-stripe-exceptions.test.mjs
+          - name: assistant
+            target: assistant-notes.integration.test.mjs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        if: matrix.name == 'assistant'
+        with:
+          bun-version: 1.4.5
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+      - name: Install Playwright Chromium
+        run: cd frontend && npx playwright install --with-deps chromium
+      - name: Run pattern browser regression shard
+        if: matrix.pattern != ''
+        env:
+          TEST_PATTERN: ${{ matrix.pattern }}
+        run: cd frontend && node --test --test-concurrency=1 --test-name-pattern="$TEST_PATTERN" "${{ matrix.target }}"
+      - name: Run browser regression shard
+        if: matrix.name != 'assistant' && matrix.pattern == ''
+        run: make browser-regression-file FILE="${{ matrix.target }}"
+      - name: Run assistant notes browser regression
+        if: matrix.name == 'assistant'
+        run: make browser-regression-assistant
+
+  source-vulnerabilities:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-source-vulnerabilities-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-source-vulnerabilities-
+      - run: make vuln-check
+
+  secrets-and-workflows:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve Go build cache
+        id: gocache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.gocache.outputs.dir }}
+          key: gobuild-${{ runner.os }}-secrets-and-workflows-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-secrets-and-workflows-
+      - run: make secret-check
+
+  container:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make docker-smoke
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: dynamis-code-apps-template:dev
+          format: table
+          severity: CRITICAL
+          exit-code: "1"
+          ignore-unfixed: false
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: dynamis-code-apps-template:dev
+          format: spdx-json
+          output-file: image.spdx.json
+          upload-artifact: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-sbom
+          path: image.spdx.json
+          if-no-files-found: error

@@ -1,0 +1,42 @@
+name: Propose release
+
+on:
+  push:
+    branches: [main]
+  repository_dispatch:
+    types: [release-published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-proposal
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: vars.RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          token: ${{ github.token }}
+      - name: Skip auto-merged dependency updates
+        id: dependencies
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: python3 .release/dependency_update.py
+      - name: Refresh the release proposal
+        if: steps.dependencies.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .release/proposal.py
