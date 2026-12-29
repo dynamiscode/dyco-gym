@@ -13,9 +13,10 @@ import (
 )
 
 type RunRef struct {
-	WorkspaceID    int64 `json:"workspaceId"`
-	ConversationID int64 `json:"conversationId"`
-	RunID          int64 `json:"runId"`
+	WorkspaceID    int64  `json:"workspaceId"`
+	ConversationID int64  `json:"conversationId"`
+	RunID          int64  `json:"runId"`
+	DispatchID     string `json:"dispatchId,omitempty"`
 }
 
 type ConversationContext struct {

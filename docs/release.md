@@ -110,26 +110,41 @@ in the image indexes. Deploy the verified digest set, not moving image tags.
 
 ## Deploy a published release
 
-Verify the published images as above, then export the required environment. Set
-`RELEASE_VERSION` to the published release tag, or set the exact digest
-references from `release.json` in `BACKEND_IMAGE`, `FRONTEND_IMAGE`,
-`EDGE_IMAGE`, and `ASSISTANT_WORKER_IMAGE`.
+Use the repository checkout at the verified release commit. Its
+`compose.release.yaml` references files in `deploy/ai/`. Set `BACKEND_IMAGE`,
+`FRONTEND_IMAGE`, `EDGE_IMAGE`, and `ASSISTANT_WORKER_IMAGE` to the verified
+digest references from `release.json`. `RELEASE_VERSION` selects a published
+tag when those image references are not set.
+
+For a new database, keep the ingress restricted to operators until the first
+owner exists. Without a setup token, the first visitor can claim ownership.
+For browser setup, create a private `.env.go` file or add
+`BOOTSTRAP_SETUP_TOKEN` with a unique random value to your existing Go
+environment file. Compose passes this file only to Go.
 
 ```sh
-export RELEASE_VERSION=v0.1.0
-export GO_UI_SERVICE_TOKEN=...
-export PUBLIC_LIMIT_HMAC_SECRET=...
-export ASSISTANT_WORKER_SERVICE_CREDENTIAL=...
-export TEMPORAL_POSTGRES_PASSWORD=...
-export PUBLIC_ORIGIN=https://example.com
-export ASSISTANT_BACKEND_URL=http://go:8081
-docker compose -f compose.release.yaml up -d
+# Creates a new file without overwriting an existing one.
+(umask 077; set -C; printf 'BOOTSTRAP_SETUP_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env.go)
+export GO_UI_SERVICE_TOKEN="$(openssl rand -hex 32)"
+export PUBLIC_LIMIT_HMAC_SECRET="$(openssl rand -hex 32)"
+export ASSISTANT_WORKER_SERVICE_CREDENTIAL="$(openssl rand -hex 32)"
+export TEMPORAL_POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+export PUBLIC_ORIGIN=https://gym.example.com
+docker compose -f compose.release.yaml up -d --wait
 ```
 
-`compose.release.yaml` runs all stack services (`go`, `frontend`, `edge`,
-`assistant-worker`, `temporal-postgres`, `temporal-schema`, `temporal`, and
-`temporal-namespace`) from GHCR images with no local builds. Temporal and
-PostgreSQL use pinned third-party images. The `temporal-schema`,
-`temporal-namespace`, and `temporal` services mount configuration and
-bootstrap scripts from `deploy/ai/*`, so run the command from the repository
-checkout that contains those files.
+Store these credentials for subsequent restarts and upgrades. Configure the
+HTTPS ingress to forward HTTP to edge on `127.0.0.1:8080` and preserve the
+public Host header. Leave `HTTP_SECURE=true`. Do not enable Nitro TLS on this
+stack. Open `/setup` through the restricted ingress, enter the token, and
+create the first owner. Confirm `/setup` reports that setup is complete
+before opening the ingress. Keep the setup token private; it is not an
+account password.
+
+`compose.release.yaml` uses four published application images (Go, frontend,
+edge, and assistant worker) and pinned third-party Temporal and PostgreSQL
+images. No local builds are required. The stack starts Temporal, but AI
+activation stays disabled by default. For a remote application database,
+set `DATABASE_DRIVER` and `DATABASE_URL` in `.env.go` and add
+`-f compose.egress.yaml` after `-f compose.release.yaml`. Only Go gains
+access to that outbound network.

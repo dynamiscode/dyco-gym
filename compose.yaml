@@ -39,8 +39,6 @@ services:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
       PUBLIC_LIMIT_HMAC_SECRET: ${PUBLIC_LIMIT_HMAC_SECRET:?Set a unique PUBLIC_LIMIT_HMAC_SECRET for this environment}
       PUBLIC_LIMIT_STORAGE: ${PUBLIC_LIMIT_STORAGE:-memory}
-      NITRO_SSL_CERT: ${NITRO_SSL_CERT:-}
-      NITRO_SSL_KEY: ${NITRO_SSL_KEY:-}
     networks:
       - private-bff
       - edge-ui
@@ -48,12 +46,6 @@ services:
     depends_on:
       go:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/', {headers: {host: new URL(process.env.PUBLIC_ORIGIN).host}, signal: AbortSignal.timeout(2000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 10s
-      timeout: 3s
-      start_period: 30s
-      retries: 3
     stop_grace_period: 20s
 
   edge:
