@@ -3,10 +3,11 @@ import { useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { canAttemptVisual } from './notes-source'
+import { rehypeNotesUnderline } from './notes-underline'
 import RichNotesEditor from './rich-notes-editor'
 
 export function EngagementNotesDisplay({ notes }: { notes: string }) {
-  return <div className="break-words"><Markdown remarkPlugins={[remarkGfm]}>{notes}</Markdown></div>
+  return <div className="break-words"><Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeNotesUnderline]}>{notes}</Markdown></div>
 }
 
 export function EngagementNotesInput({ initial, label, spanish }: { initial: string; label: string; spanish: boolean }) {

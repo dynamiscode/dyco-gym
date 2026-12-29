@@ -9,10 +9,13 @@ Requirements: Docker with Compose and OpenSSL.
 ```sh
 export GO_UI_SERVICE_TOKEN="$(openssl rand -hex 32)"
 export PUBLIC_LIMIT_HMAC_SECRET="$(openssl rand -hex 32)"
-docker compose up --build -d
+HTTP_SECURE=false docker compose up --build -d
 ```
 
-Open `http://localhost:8080`. The edge forwards every application route to
+Open `http://localhost:8080/setup` to create the first owner. The default
+edge bind is loopback only. Keep this HTTP setup local; see the
+[published deployment instructions](docs/release.md#deploy-a-published-release)
+before opening access to other users. The edge forwards every application route to
 the TanStack frontend, which is the sole public application entry. The
 frontend proxies `/api/v1/*`, provider webhooks, `/mcp`, `/.well-known/*`, and
 the public OAuth token/register/revoke routes to Go over private networking,
@@ -21,15 +24,21 @@ limits. It rejects `/_internal/ui/v1`; Go and frontend ports are not published.
 Compose passes `GO_UI_SERVICE_TOKEN` to Go for validation and frontend for
 authorization. Only frontend receives `GO_UI_API_URL`, `PUBLIC_ORIGIN`, and
 `PUBLIC_LIMIT_HMAC_SECRET`. Use unique random values for every environment.
-Plain public HTTP is accepted by default; for optional frontend-direct HTTPS,
-mount a certificate and key and set `NITRO_SSL_CERT` and `NITRO_SSL_KEY` to
-their paths with an HTTPS `PUBLIC_ORIGIN`. Limiter storage defaults to bounded
+Limiter storage defaults to bounded
 memory for one frontend instance; multi-instance PostgreSQL deployments set
 `PUBLIC_LIMIT_STORAGE=database`.
 
 Put Go's existing database, storage, authentication, and worker variables in
 optional `.env.go` or set `GO_ENV_FILE` to another environment file. Compose
 passes that file only to Go. Do not put `GO_UI_SERVICE_TOKEN` in it.
+
+For a remote PostgreSQL database or another external service that Go must
+reach, add the `compose.egress.yaml` override. It gives Go outbound access on
+a network separate from edge and frontend, without publishing Go's port.
+
+```sh
+HTTP_SECURE=false docker compose -f compose.yaml -f compose.egress.yaml up --build -d
+```
 
 Compose checks Go database readiness, frontend HTTP readiness, then edge
 readiness before routing traffic. Go readiness is bounded by
@@ -44,12 +53,12 @@ For deployment, build the service images with `Dockerfile.backend`,
 `compose.yaml` or equivalent service/network settings. The frontend is the
 public application entry and reaches Go only over the private network; Go must
 never be published directly. Edge only forwards to the frontend and rejects
-`/_internal/ui/v1`. Set `PUBLIC_ORIGIN` to the exact public origin and
-`HTTP_SECURE=true` on Go. Plain public HTTP is the default accepted exposure;
-optional HTTPS can terminate directly in the frontend through mounted
-certificate/key paths and `NITRO_SSL_CERT`/`NITRO_SSL_KEY`, without a separate
-TLS proxy. Never publish Go or frontend ports directly unless serving the
-frontend as the deliberate public entry with its TLS configuration.
+`/_internal/ui/v1`. For public deployments, terminate HTTPS at an ingress
+that forwards HTTP to edge and preserves the public Host header. Set
+`PUBLIC_ORIGIN` to the exact HTTPS origin and leave `HTTP_SECURE=true` on Go.
+The bundled edge and Nitro health check use HTTP. Use `NITRO_SSL_CERT` and
+`NITRO_SSL_KEY` only in a custom frontend-direct topology, not with the
+bundled Compose stack. Never publish Go's port.
 Inject unique `GO_UI_SERVICE_TOKEN` and `PUBLIC_LIMIT_HMAC_SECRET` values at
 runtime; both are server-only and must not be baked into either image or
 browser assets.

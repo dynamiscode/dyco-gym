@@ -117,21 +117,25 @@ func main() {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
-		delegations.Set(input.RunID, input.DelegationSecret)
+		dispatchID := delegations.Stage(input.RunID, input.DelegationSecret)
 		_, err := temporalClient.ExecuteWorkflow(r.Context(), client.StartWorkflowOptions{
 			ID:                                       fmt.Sprintf("assistant-run-%d", input.RunID),
 			TaskQueue:                                cfg.TaskQueue,
 			WorkflowIDReusePolicy:                    enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
 			WorkflowExecutionErrorWhenAlreadyStarted: true,
 		}, worker.ConversationRunWorkflow, worker.RunWorkflowInput{
-			WorkspaceID: input.WorkspaceID, ConversationID: input.ConversationID, RunID: input.RunID, StartIntentID: input.StartIntentID,
+			WorkspaceID: input.WorkspaceID, ConversationID: input.ConversationID, RunID: input.RunID, StartIntentID: input.StartIntentID, DispatchID: dispatchID,
 		})
 		if err != nil {
-			if _, ok := err.(*serviceerror.WorkflowExecutionAlreadyStarted); ok {
-				http.Error(w, "already started", http.StatusConflict)
+			status := workflowStartErrorStatus(err)
+			if status != http.StatusServiceUnavailable {
+				delegations.Discard(input.RunID, dispatchID)
+				http.Error(w, http.StatusText(status), status)
 				return
 			}
-			slog.Error("assistant worker cannot start workflow", "error", err)
+			// Temporal may have accepted the start before the response was lost.
+			// That execution may claim this dispatch's secret until it expires.
+			slog.Error("assistant worker cannot confirm workflow start", "error", err)
 			http.Error(w, "start failed", http.StatusServiceUnavailable)
 			return
 		}
@@ -147,7 +151,7 @@ func main() {
 			http.Error(w, "invalid run", http.StatusBadRequest)
 			return
 		}
-		delegations.Delete(runID)
+		delegations.CancelRun(runID)
 		workflowID := fmt.Sprintf("assistant-run-%d", runID)
 		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		defer cancel()
@@ -175,6 +179,21 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = server.Shutdown(shutdownCtx)
+}
+
+func workflowStartErrorStatus(err error) int {
+	var conflict *serviceerror.WorkflowExecutionAlreadyStarted
+	var invalid *serviceerror.InvalidArgument
+	var missingNamespace *serviceerror.NamespaceNotFound
+	var denied *serviceerror.PermissionDenied
+	switch {
+	case errors.As(err, &conflict):
+		return http.StatusConflict
+	case errors.As(err, &invalid), errors.As(err, &missingNamespace), errors.As(err, &denied):
+		return http.StatusUnprocessableEntity
+	default:
+		return http.StatusServiceUnavailable
+	}
 }
 
 func workerAuthenticated(r *http.Request, secret string) bool {

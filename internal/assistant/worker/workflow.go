@@ -12,6 +12,7 @@ type RunWorkflowInput struct {
 	ConversationID int64  `json:"conversationId"`
 	RunID          int64  `json:"runId"`
 	StartIntentID  string `json:"startIntentId"`
+	DispatchID     string `json:"dispatchId,omitempty"`
 }
 
 type RunWorkflowResult struct {
@@ -45,7 +46,7 @@ func ConversationRunWorkflow(ctx workflow.Context, input RunWorkflowInput) (RunW
 	activityCtx := workflow.WithActivityOptions(ctx, options)
 	var outcome ActivityOutcome
 	err := workflow.ExecuteActivity(activityCtx, ExecuteRunActivityName, RunRef{
-		WorkspaceID: input.WorkspaceID, ConversationID: input.ConversationID, RunID: input.RunID,
+		WorkspaceID: input.WorkspaceID, ConversationID: input.ConversationID, RunID: input.RunID, DispatchID: input.DispatchID,
 	}).Get(activityCtx, &outcome)
 	if err != nil {
 		if temporal.IsCanceledError(err) || ctx.Err() != nil {

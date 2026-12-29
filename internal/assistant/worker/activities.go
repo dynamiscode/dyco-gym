@@ -14,37 +14,6 @@ import (
 	"go.temporal.io/sdk/activity"
 )
 
-// DelegationStore holds one-time delegation secrets in worker process memory
-// only. A restarted worker has no secret and fails safe, requiring the same
-// user to explicitly resume from a fresh session.
-type DelegationStore struct {
-	mu     sync.Mutex
-	values map[int64]string
-}
-
-func NewDelegationStore() *DelegationStore {
-	return &DelegationStore{values: make(map[int64]string)}
-}
-
-func (s *DelegationStore) Set(runID int64, secret string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.values[runID] = secret
-}
-
-func (s *DelegationStore) Get(runID int64) (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	value, ok := s.values[runID]
-	return value, ok
-}
-
-func (s *DelegationStore) Delete(runID int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.values, runID)
-}
-
 // ToolCallHandler executes one complete, validated tool call through the
 // authenticated backend boundary.
 type ToolCallHandler interface {
@@ -249,7 +218,7 @@ func (a *Activities) ExecuteRun(ctx context.Context, ref RunRef) (ActivityOutcom
 	if a.Delegations == nil {
 		return ActivityOutcome{Status: "failed", ErrorCode: "authority_expired"}, nil
 	}
-	delegation, ok := a.Delegations.Get(ref.RunID)
+	delegation, ok := a.Delegations.take(ref.RunID, ref.DispatchID)
 	if !ok || delegation == "" {
 		return ActivityOutcome{Status: "failed", ErrorCode: "authority_expired"}, nil
 	}
@@ -449,7 +418,6 @@ func (a *Activities) ExecuteRun(ctx context.Context, ref RunRef) (ActivityOutcom
 			}
 			if state.Status == "awaiting_approval" {
 				a.saveReasoningState(ctx, ref, delegation, providerStateMessages)
-				a.Delegations.Delete(ref.RunID)
 				return ActivityOutcome{Status: "awaiting_approval", ErrorCode: "approval_pending"}, nil
 			}
 			toolMessage := provider.Message{
@@ -478,7 +446,6 @@ func (a *Activities) ExecuteRun(ctx context.Context, ref RunRef) (ActivityOutcom
 		a.failRun(ctx, ref, delegation, code, false)
 		return ActivityOutcome{Status: "failed", ErrorCode: code}, nil
 	}
-	a.Delegations.Delete(ref.RunID)
 	return ActivityOutcome{Status: "completed"}, nil
 }
 
