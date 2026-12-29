@@ -8,7 +8,7 @@ const origin = 'https://app.example'
 const tokenA = 'a'.repeat(43)
 
 process.env.PUBLIC_ORIGIN = origin
-process.env.PRIVATE_UI_SERVICE_CREDENTIAL = 'service-credential'
+process.env.GO_UI_SERVICE_TOKEN = 'service-credential'
 process.env.PUBLIC_LIMIT_HMAC_SECRET = 'withdrawal-handler-secret'
 process.env.PUBLIC_LIMIT_STORAGE = 'memory'
 process.env.PUBLIC_LIMIT_PER_SOURCE_PER_MINUTE = '100'
@@ -27,7 +27,7 @@ const server = Bun.serve({
     return Response.json({ accepted: true }, { status: upstreamStatus })
   },
 })
-process.env.PRIVATE_UI_API_URL = server.url.origin
+process.env.GO_UI_API_URL = server.url.origin
 
 afterAll(() => server.stop())
 
